@@ -15,9 +15,10 @@ Works natively with **Antigravity**, **Claude Code**, **Codex**, **Cursor**, and
   - **11 platform presets**: `ig-feed` (4:5 `1080×1350`), `ig-grid` (3:4 `1080×1440`), `ig-crop`, `ig-story`, `fb-feed`, `fb-album`, `fb-story`, `fb-cover`, `whatsapp-hd` (`<1.45 MB` adaptive), `x-post`, and `threads`.
   - **2× resolution grading** via FFmpeg + Pillow Lanczos downscale, subtle sharpening, pure `#FFFFFF` gallery borders for mismatched orientations, and embedded **sRGB ICC profiles**.
   - Declarative JSON recipe batching + automatic `Before_After_Showcase.jpg` and QA sheets.
-- **Mode 3 — Local Web Darkroom UI** (`scripts/studio_ui.py`)
-  - Zero Node/npm dependencies (Python stdlib HTTP server + single-file HTML/CSS/JS).
-  - Interactive draggable **Before / After split slider**, platform/border/LUT selectors, tone/crop/grain/vignette sliders, safe-zone overlay, one-click export, and `recipe.json` saving.
+- **Mode 3 — Native macOS App (`Social Darkroom.app`)** (`macos/`)
+  - Built on **[`FluidGroup/Brightroom`](https://github.com/FluidGroup/Brightroom)** (★3.6k, MIT, Core Image + Metal) with a native macOS SwiftUI darkroom interface and Liquid Glass materials.
+  - Live **Instagram 3:4 Profile Grid** & **Swipeable Carousel Simulators**, live **RGB/Luminance Histogram**, draggable **Before/After split** & hold-`Space` Original, **Copy/Paste Grade** (`⌘⌥C`/`⌘⌥V`), **Fast Keyboard Culling** (`P`/`X`/`U`, `1`–`4`), native **Drag-Out & Share Sheet**, **33-pt `.cube` LUT Baker** (for Lumix S5 II Real-Time LUT), and 2-way `recipe.json` + `social-darkroom://` URL handoff with AI agents.
+  - Cross-platform fallback web studio (`scripts/studio_ui.py`) still included for Linux/Windows or quick browser sessions.
 - **Tiered Input Formats**: Native Pillow (`JPG/PNG/WEBP/TIFF`), automatic `darktable-cli` → `rawpy` → macOS `sips` fallback for camera RAW (`.RW2`, `.RAF`, `.DNG`, `.ARW`, `.CR2`, `.CR3`, `.NEF`) and `HEIC`.
 
 ## Quick Install
@@ -30,7 +31,32 @@ cd ~/Developer/social-darkroom
 
 `install.sh` symlinks `social-darkroom` into your AI agent skill directories (`~/.agents/skills`, `~/.gemini/config/skills`, `~/.claude/skills`, `~/.codex/skills` when present) and checks required dependencies (`python3`, `Pillow`, `ffmpeg`, `ffprobe`).
 
-### Optional: Enhanced 16-bit RAW Decoding
+### Native macOS App (`Social Darkroom.app`)
+
+Build and install into `/Applications/Social Darkroom.app` (requires Xcode with Metal Toolchain):
+
+```bash
+./macos/scripts/build_app.sh
+# Or during install:
+./install.sh --build-mac-app
+
+# Open directly from any AI agent or terminal via URL scheme:
+open "social-darkroom://open?folder=/path/to/photos&recipe=/path/to/recipe.json"
+```
+
+| Shortcut | Action |
+| :--- | :--- |
+| `←` / `→` | Step previous / next photo |
+| `Space` (hold) | View original ungraded frame |
+| `\` | Toggle Before / After split divider |
+| `G` | Toggle safe-zone guide |
+| `P` / `X` / `U` | Pick / Reject / Clear flag |
+| `1`–`4` | Toggle Carousel 1–4 bucket |
+| `⌘⌥C` / `⌘⌥V` | Copy / Paste grade (add `⇧` to paste to all Picks) |
+| `⌘⇧B` | Bake current color/tone grade to a 33-pt `.cube` LUT |
+| `⌘E` / `⌘⇧E` | Export current / Export all Picks batch |
+
+### Optional: Enhanced 16-bit RAW Decoding (CLI)
 - **Via Homebrew**: `brew install --cask darktable` (enables `darktable-cli`, automatically detected).
 - **Via Python venv**: `./install.sh --install-raw` (installs `pillow` + `rawpy` inside `.venv/`).
 

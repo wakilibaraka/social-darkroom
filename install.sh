@@ -4,12 +4,14 @@ set -euo pipefail
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SKILL_NAME="social-darkroom"
 INSTALL_RAW=0
+BUILD_MAC_APP=0
 
 for arg in "$@"; do
   case "$arg" in
     --install-raw) INSTALL_RAW=1 ;;
+    --build-mac-app) BUILD_MAC_APP=1 ;;
     -h|--help)
-      echo "Usage: ./install.sh [--install-raw]"
+      echo "Usage: ./install.sh [--install-raw] [--build-mac-app]"
       echo "  Symlinks $SKILL_NAME into local AI agent skill directories and verifies dependencies."
       exit 0
       ;;
@@ -69,6 +71,16 @@ if [ "$INSTALL_RAW" -eq 1 ]; then
   echo "  [ok] Installed into $REPO_DIR/.venv (run scripts with .venv/bin/python3 for rawpy support)"
 fi
 
+if [ "$BUILD_MAC_APP" -eq 1 ]; then
+  echo ""
+  echo "Building native macOS app (Social Darkroom.app)..."
+  "$REPO_DIR/macos/scripts/build_app.sh"
+fi
+
 echo ""
 echo "Done! Launch UI anytime with:"
-echo "  python3 $REPO_DIR/scripts/studio_ui.py --folder /path/to/photos"
+if [ -d "/Applications/Social Darkroom.app" ]; then
+  echo "  open \"social-darkroom://open?folder=/path/to/photos\""
+else
+  echo "  python3 $REPO_DIR/scripts/studio_ui.py --folder /path/to/photos"
+fi

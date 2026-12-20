@@ -58,10 +58,17 @@ Consult:
    Inspect `review_01.jpg`..`review_NN.jpg` and `Before_After_Showcase.jpg`. If ANY image has a clipped head/hat, dark face, blown highlights, or harsh contrast, adjust its `recipe.json` overrides (`crop_y`, `gamma`, `lut_strength`, `contrast`, `vignette`), re-run `grade.py` and `showcase.py`, and re-inspect.
 4. **Validate exports**: Verify every output matches target dimensions, has an embedded sRGB ICC profile, stays under platform size limits (`whatsapp-hd` < 1.45 MB; IG/FB < 8 MB), and leaves original photos unmodified.
 
-## Mode 3: Interactive Darkroom Web UI
+## Mode 3: Interactive Darkroom (Native macOS App + Web Fallback)
 
-Launch the local studio so the user can fine-tune crops, LUT strengths, and tones visually with a live before/after slider:
+On **macOS**, launch the native Metal/Brightroom app (**Social Darkroom.app**) pre-loaded with the shoot folder or AI-generated `recipe.json` so the user can review at 60 FPS, cull (`P`/`X`/`1`–`4`), check the live IG 3:4 Grid & Carousel simulators, bake a 33-pt `.cube` LUT for camera, and export:
+```bash
+open "social-darkroom://open?folder=<photo_dir>&recipe=<recipe.json>"
+# Or launch via CLI:
+open -a "Social Darkroom" --args --folder "<photo_dir>" --recipe "<recipe.json>"
+```
+Exports save directly to the chosen folder and keep `recipe.json` in sync for CLI replay via `scripts/grade.py --recipe`.
+
+On **non-macOS** or if `/Applications/Social Darkroom.app` is not installed, fall back to the lightweight local web studio:
 ```bash
 python3 scripts/studio_ui.py --folder <photo_dir> --export-dir <out_dir>
 ```
-Exports save directly to `<out_dir>` and record exact parameters in `<out_dir>/recipe.json`, which an agent can replay via `scripts/grade.py --recipe`.
