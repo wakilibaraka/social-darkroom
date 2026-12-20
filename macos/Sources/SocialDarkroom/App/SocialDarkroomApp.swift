@@ -1,9 +1,227 @@
 import AppKit
 import SwiftUI
 
+@MainActor
+final class AppInputMonitor {
+  private var keyMonitor: Any?
+  private var scrollMonitor: Any?
+  private var resignObserver: NSObjectProtocol?
+  private var swipeAccumX: CGFloat = 0
+  private var swipeConsumed = false
+  private var swipeTracking = false
+
+  func install(store: DarkroomStore) {
+    uninstall()
+
+    resignObserver = NotificationCenter.default.addObserver(
+      forName: NSWindow.didResignKeyNotification,
+      object: nil,
+      queue: .main
+    ) { [weak store] _ in
+      MainActor.assumeIsolated {
+        store?.holdOriginal = false
+      }
+    }
+
+    keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak store] event in
+      guard let store else { return event }
+      if event.window !== NSApp.keyWindow { return event }
+      if NSApp.modalWindow != nil { return event }
+
+      if let responder = NSApp.keyWindow?.firstResponder {
+        if responder is NSTextView || responder is NSTextField {
+          return event
+        }
+      }
+
+      // Escape exits cheatsheet, reframe mode, or loupe zoom.
+      if event.type == .keyDown && event.keyCode == 53 {
+        if store.showShortcutsSheet {
+          store.showShortcutsSheet = false
+          return nil
+        }
+        if store.isReframeMode {
+          store.isReframeMode = false
+          return nil
+        }
+        if store.zoomScale > 1.01 {
+          store.resetZoom()
+          return nil
+        }
+        return event
+      }
+
+      if store.showShortcutsSheet { return event }
+
+      // Spacebar: hold for original preview (only in darkroom view).
+      if event.keyCode == 49 && store.workspaceMode == .darkroom && event.modifierFlags.intersection([.command, .option, .control]).isEmpty {
+        let down = (event.type == .keyDown)
+        if store.holdOriginal != down {
+          store.holdOriginal = down
+        }
+        return nil
+      }
+
+      guard event.type == .keyDown else { return event }
+
+      let bare = event.modifierFlags.intersection([.command, .option, .control]).isEmpty
+      guard bare else { return event }
+
+      // Return key opens selected grid/carousel item in Darkroom.
+      if event.keyCode == 36 || event.keyCode == 76 {
+        if store.workspaceMode == .grid {
+          if store.selectedItem != nil {
+            store.workspaceMode = .darkroom
+            return nil
+          }
+        } else if store.workspaceMode == .carousel {
+          let deck = store.carouselItems(store.activeCarouselDeck)
+          if !deck.isEmpty {
+            let idx = min(max(store.activeCarouselSlideIndex, 0), deck.count - 1)
+            store.select(deck[idx].id)
+            store.workspaceMode = .darkroom
+            return nil
+          }
+        }
+      }
+
+      // Let focused native sliders keep arrow key adjustment.
+      let sliderFocused = (NSApp.keyWindow?.firstResponder is NSSlider)
+      if !sliderFocused {
+        switch event.keyCode {
+        case 123: // Left
+          switch store.workspaceMode {
+          case .darkroom:
+            if store.isReframeMode { store.nudgeCrop(dx: -0.04, dy: 0) } else { store.stepSelection(-1) }
+          case .carousel:
+            store.stepCarouselSlide(-1)
+          case .grid:
+            let picks = store.items.filter { $0.flag == .pick }
+            let list = picks.isEmpty ? store.filteredItems : picks
+            store.stepGridSelection(rowDelta: 0, colDelta: -1, items: list)
+          }
+          return nil
+        case 124: // Right
+          switch store.workspaceMode {
+          case .darkroom:
+            if store.isReframeMode { store.nudgeCrop(dx: 0.04, dy: 0) } else { store.stepSelection(1) }
+          case .carousel:
+            store.stepCarouselSlide(1)
+          case .grid:
+            let picks = store.items.filter { $0.flag == .pick }
+            let list = picks.isEmpty ? store.filteredItems : picks
+            store.stepGridSelection(rowDelta: 0, colDelta: 1, items: list)
+          }
+          return nil
+        case 125: // Down
+          switch store.workspaceMode {
+          case .darkroom:
+            if store.isReframeMode { store.nudgeCrop(dx: 0, dy: 0.04) } else { store.stepSelection(1) }
+          case .grid:
+            let picks = store.items.filter { $0.flag == .pick }
+            let list = picks.isEmpty ? store.filteredItems : picks
+            store.stepGridSelection(rowDelta: 1, colDelta: 0, items: list)
+          case .carousel:
+            return event
+          }
+          return nil
+        case 126: // Up
+          switch store.workspaceMode {
+          case .darkroom:
+            if store.isReframeMode { store.nudgeCrop(dx: 0, dy: -0.04) } else { store.stepSelection(-1) }
+          case .grid:
+            let picks = store.items.filter { $0.flag == .pick }
+            let list = picks.isEmpty ? store.filteredItems : picks
+            store.stepGridSelection(rowDelta: -1, colDelta: 0, items: list)
+          case .carousel:
+            return event
+          }
+          return nil
+        default:
+          break
+        }
+      }
+
+      return event
+    }
+
+    // Trackpad two-finger horizontal swipe navigation over the center canvas / carousel.
+    scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self, weak store] event in
+      guard let self, let store else { return event }
+      guard event.hasPreciseScrollingDeltas,
+            event.window === NSApp.keyWindow,
+            NSApp.modalWindow == nil,
+            !store.showShortcutsSheet else {
+        return event
+      }
+
+      let canSwipeDarkroom = (store.workspaceMode == .darkroom && store.zoomScale <= 1.01 && !store.isReframeMode && !store.showSplitCompare)
+      let canSwipeCarousel = (store.workspaceMode == .carousel)
+      guard canSwipeDarkroom || canSwipeCarousel else { return event }
+
+      // Restrict swipe detection to the center workspace pane so sidebar/inspector scrolling stays unaffected.
+      if let win = event.window, let content = win.contentView {
+        let loc = content.convert(event.locationInWindow, from: nil)
+        let leftEdge: CGFloat = 210
+        let rightEdge = content.bounds.width - (store.showInspector ? 310 : 0)
+        if loc.x < leftEdge || loc.x > rightEdge {
+          return event
+        }
+      }
+
+      if event.phase == .began {
+        self.swipeAccumX = 0
+        self.swipeConsumed = false
+        self.swipeTracking = true
+      } else if event.phase == .ended || event.phase == .cancelled {
+        self.swipeAccumX = 0
+        self.swipeConsumed = false
+        self.swipeTracking = false
+        return event
+      }
+
+      guard self.swipeTracking, !self.swipeConsumed else { return event }
+      let dx = event.scrollingDeltaX
+      let dy = event.scrollingDeltaY
+      if abs(dx) > abs(dy) * 1.6 {
+        self.swipeAccumX += dx
+        let threshold: CGFloat = 45
+        if abs(self.swipeAccumX) >= threshold {
+          self.swipeConsumed = true
+          // Natural scrolling: finger moves left (negative delta) advances to next photo.
+          let delta = self.swipeAccumX < 0 ? 1 : -1
+          if store.workspaceMode == .carousel {
+            store.stepCarouselSlide(delta)
+          } else {
+            store.stepSelection(delta)
+          }
+          return nil
+        }
+      }
+      return event
+    }
+  }
+
+  func uninstall() {
+    if let keyMonitor {
+      NSEvent.removeMonitor(keyMonitor)
+      self.keyMonitor = nil
+    }
+    if let scrollMonitor {
+      NSEvent.removeMonitor(scrollMonitor)
+      self.scrollMonitor = nil
+    }
+    if let resignObserver {
+      NotificationCenter.default.removeObserver(resignObserver)
+      self.resignObserver = nil
+    }
+  }
+}
+
 @main
 struct SocialDarkroomApp: App {
   @State private var store = DarkroomStore()
+  @State private var inputMonitor = AppInputMonitor()
 
   init() {
     // Headless programmatic self-test mode:
@@ -27,7 +245,10 @@ struct SocialDarkroomApp: App {
           } else if let folder = target.folder {
             store.loadFolder(folder)
           }
-          installKeyMonitor()
+          inputMonitor.install(store: store)
+        }
+        .onDisappear {
+          inputMonitor.uninstall()
         }
         .onOpenURL { url in
           store.handleIncomingURL(url)
@@ -44,22 +265,32 @@ struct SocialDarkroomApp: App {
         Divider()
         Button("Export Current Photo") { store.exportCurrent() }
           .keyboardShortcut("e", modifiers: .command)
+          .disabled(store.selectedItem == nil || store.isExporting)
         Button("Export Picks / Batch…") { store.exportBatch() }
           .keyboardShortcut("e", modifiers: [.command, .shift])
+          .disabled(store.items.isEmpty || store.isExporting)
       }
 
-      CommandGroup(after: .undoRedo) {
+      CommandGroup(replacing: .undoRedo) {
         Button("Undo Grade") { store.undo() }
           .keyboardShortcut("z", modifiers: .command)
+          .disabled(!store.canUndo)
         Button("Redo Grade") { store.redo() }
           .keyboardShortcut("z", modifiers: [.command, .shift])
+          .disabled(!store.canRedo)
         Divider()
         Button("Copy Grade") { store.copyGrade() }
           .keyboardShortcut("c", modifiers: [.command, .option])
+          .disabled(store.selectedItem == nil)
         Button("Paste Grade") { store.pasteGrade() }
           .keyboardShortcut("v", modifiers: [.command, .option])
+          .disabled(store.selectedItem == nil || store.copiedGrade == nil)
         Button("Paste Grade to All Picks") { store.pasteGradeToPicks() }
           .keyboardShortcut("v", modifiers: [.command, .option, .shift])
+          .disabled(store.copiedGrade == nil || store.picksCount == 0)
+        Button("Reset Grade") { store.resetCurrentGrade() }
+          .keyboardShortcut("r", modifiers: [.command, .shift])
+          .disabled(store.selectedItem == nil)
       }
 
       CommandMenu("Cull") {
@@ -77,16 +308,38 @@ struct SocialDarkroomApp: App {
       }
 
       CommandMenu("Darkroom") {
+        Button("Darkroom View") { store.workspaceMode = .darkroom }
+          .keyboardShortcut("1", modifiers: .command)
+        Button("IG 3:4 Grid Simulator") { store.workspaceMode = .grid }
+          .keyboardShortcut("2", modifiers: .command)
+        Button("Carousel Simulator") { store.workspaceMode = .carousel }
+          .keyboardShortcut("3", modifiers: .command)
+        Divider()
+        Button("Zoom In") { store.zoomIn() }
+          .keyboardShortcut("=", modifiers: .command)
+        Button("Zoom Out") { store.zoomOut() }
+          .keyboardShortcut("-", modifiers: .command)
+        Button("Zoom to Fit") { store.resetZoom() }
+          .keyboardShortcut("0", modifiers: .command)
+        Button("Toggle 200% Loupe") { store.toggleLoupeZoom() }
+          .keyboardShortcut("z", modifiers: [])
+        Divider()
         Button("Before / After Split") { store.showSplitCompare.toggle() }
           .keyboardShortcut("\\", modifiers: [])
         Button("Safe Zone Guide") { store.showSafeZone.toggle() }
           .keyboardShortcut("g", modifiers: [])
+        Button("Reframe Crop") { store.isReframeMode.toggle() }
+          .keyboardShortcut("c", modifiers: [])
         Button("Toggle Inspector") { store.showInspector.toggle() }
           .keyboardShortcut("i", modifiers: .command)
         Divider()
-        Button("Darkroom View") { store.workspaceMode = .darkroom }
-        Button("IG 3:4 Grid Simulator") { store.workspaceMode = .grid }
-        Button("Carousel Simulator") { store.workspaceMode = .carousel }
+        Button("Previous Look") { store.cycleLook(-1) }
+          .keyboardShortcut("[", modifiers: [])
+        Button("Next Look") { store.cycleLook(1) }
+          .keyboardShortcut("]", modifiers: [])
+        Divider()
+        Button("Keyboard & Touch Guide…") { store.showShortcutsSheet = true }
+          .keyboardShortcut("/", modifiers: .command)
       }
 
       CommandMenu("LUT") {
@@ -95,26 +348,6 @@ struct SocialDarkroomApp: App {
         Button("Bake 33-pt .cube LUT for Camera…") { store.bakeCubeLUTPanel() }
           .keyboardShortcut("b", modifiers: [.command, .shift])
       }
-    }
-  }
-
-  private func installKeyMonitor() {
-    NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { event in
-      if let responder = NSApp.keyWindow?.firstResponder, responder is NSTextView {
-        return event
-      }
-      if event.keyCode == 49 { // Spacebar: hold for original
-        let down = (event.type == .keyDown)
-        if store.holdOriginal != down {
-          store.holdOriginal = down
-        }
-        return nil
-      }
-      if event.type == .keyDown && event.modifierFlags.intersection([.command, .option, .control]).isEmpty {
-        if event.keyCode == 123 { store.stepSelection(-1); return nil } // Left
-        if event.keyCode == 124 { store.stepSelection(1); return nil }  // Right
-      }
-      return event
     }
   }
 
@@ -133,6 +366,12 @@ struct SocialDarkroomApp: App {
       let r2 = try engine.exportPhoto(url: inputURL, params: p2, to: out2)
       print("SELF-TEST whatsapp-hd: \(r2.width)x\(r2.height) \(r2.bytes / 1000) KB -> \(out2.path)")
       assert(r2.bytes <= 1_450_000, "whatsapp-hd exceeded 1.45 MB")
+
+      let preview = try engine.renderPreview(url: inputURL, params: p1, maxDimension: 900)
+      let nonZeroBins = preview.histogram.luma.filter { $0 > 0.01 }.count
+      let midtoneBins = preview.histogram.luma[8..<56].filter { $0 > 0.01 }.count
+      print("SELF-TEST histogram: \(nonZeroBins)/64 non-zero bins, \(midtoneBins)/48 midtone bins")
+      assert(midtoneBins >= 10, "Histogram looks flat/degenerate: \(midtoneBins) midtone bins")
 
       let lutURL = outDir.appendingPathComponent("test_baked_33.cube")
       try engine.bakeCubeLUT(params: p1, title: "TestPortraBaked", to: lutURL, dimension: 33)

@@ -309,39 +309,70 @@ public final class DarkroomEngine: @unchecked Sendable {
 
   public func computeHistogram(for ciImage: CIImage) -> HistogramData {
     let bins = 64
-    let histFilter = CIFilter(name: "CIAreaHistogram", parameters: [
-      kCIInputImageKey: ciImage,
-      kCIInputExtentKey: CIVector(cgRect: ciImage.extent),
-      "inputScale": 1.0,
-      "inputCount": bins,
-    ])
-    guard let out = histFilter?.outputImage else { return .empty }
-    var floats = [Float](repeating: 0, count: bins * 4)
+    let extent = ciImage.extent
+    guard extent.width > 1, extent.height > 1 else { return .empty }
+
+    // Downscale to max 256px on the long edge and render into 8-bit sRGB for accurate, fast RGB+luma bins.
+    let longEdge = max(extent.width, extent.height)
+    let scale = min(1.0, 256.0 / longEdge)
+    let w = max(1, Int((extent.width * scale).rounded()))
+    let h = max(1, Int((extent.height * scale).rounded()))
+    let normalized = ciImage
+      .transformed(by: CGAffineTransform(translationX: -extent.origin.x, y: -extent.origin.y))
+      .transformed(by: CGAffineTransform(scaleX: CGFloat(w) / extent.width, y: CGFloat(h) / extent.height))
+
+    var bytes = [UInt8](repeating: 0, count: w * h * 4)
     ciContext.render(
-      out,
-      toBitmap: &floats,
-      rowBytes: bins * 4 * MemoryLayout<Float>.size,
-      bounds: CGRect(x: 0, y: 0, width: bins, height: 1),
-      format: .RGBAf,
+      normalized,
+      toBitmap: &bytes,
+      rowBytes: w * 4,
+      bounds: CGRect(x: 0, y: 0, width: w, height: h),
+      format: .RGBA8,
       colorSpace: srgbColorSpace
     )
-    var r = [Float](repeating: 0, count: bins)
-    var g = [Float](repeating: 0, count: bins)
-    var b = [Float](repeating: 0, count: bins)
-    var l = [Float](repeating: 0, count: bins)
-    var maxVal: Float = 0.0001
-    for i in 0..<bins {
-      let rv = floats[i * 4]
-      let gv = floats[i * 4 + 1]
-      let bv = floats[i * 4 + 2]
-      let lv = 0.2126 * rv + 0.7152 * gv + 0.0722 * bv
-      r[i] = rv; g[i] = gv; b[i] = bv; l[i] = lv
-      maxVal = max(maxVal, rv, gv, bv, lv)
+
+    var rCounts = [Float](repeating: 0, count: bins)
+    var gCounts = [Float](repeating: 0, count: bins)
+    var bCounts = [Float](repeating: 0, count: bins)
+    var lCounts = [Float](repeating: 0, count: bins)
+
+    let totalPixels = w * h
+    for i in 0..<totalPixels {
+      let base = i * 4
+      let rv = bytes[base]
+      let gv = bytes[base + 1]
+      let bv = bytes[base + 2]
+      let lv = 0.2126 * Float(rv) + 0.7152 * Float(gv) + 0.0722 * Float(bv)
+      rCounts[Int(rv) >> 2] += 1
+      gCounts[Int(gv) >> 2] += 1
+      bCounts[Int(bv) >> 2] += 1
+      lCounts[min(bins - 1, max(0, Int(lv) >> 2))] += 1
     }
-    for i in 0..<bins {
-      r[i] /= maxVal; g[i] /= maxVal; b[i] /= maxVal; l[i] /= maxVal
+
+    // Use the 99th-percentile bin value so clipped pure-black/white edges don't crush midtones.
+    var allBins: [Float] = []
+    allBins.reserveCapacity(bins * 4)
+    allBins.append(contentsOf: rCounts)
+    allBins.append(contentsOf: gCounts)
+    allBins.append(contentsOf: bCounts)
+    allBins.append(contentsOf: lCounts)
+    allBins.sort()
+    let p99Index = min(allBins.count - 1, Int(Double(allBins.count - 1) * 0.99))
+    let scaleMax = max(1.0, allBins[p99Index])
+
+    func normalize(_ arr: [Float]) -> [Float] {
+      arr.map { v in
+        let clamped = min(max(v / scaleMax, 0), 1)
+        return powf(clamped, 0.82)
+      }
     }
-    return HistogramData(red: r, green: g, blue: b, luma: l)
+
+    return HistogramData(
+      red: normalize(rCounts),
+      green: normalize(gCounts),
+      blue: normalize(bCounts),
+      luma: normalize(lCounts)
+    )
   }
 
   // MARK: - Full-Resolution sRGB Social Export

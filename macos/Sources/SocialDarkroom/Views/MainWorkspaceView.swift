@@ -11,7 +11,7 @@ public struct MainWorkspaceView: View {
   public var body: some View {
     NavigationSplitView {
       FilmstripSidebarView(store: store)
-        .navigationSplitViewColumnWidth(min: 170, ideal: 196, max: 260)
+        .navigationSplitViewColumnWidth(min: 196, ideal: 214, max: 280)
     } detail: {
       ZStack(alignment: .bottom) {
         switch store.workspaceMode {
@@ -23,14 +23,15 @@ public struct MainWorkspaceView: View {
           CarouselSimulatorView(store: store)
         }
 
-        if let msg = store.statusToast {
+      if let msg = store.statusToast {
           Text(msg)
             .font(.system(size: 12, weight: .medium))
             .padding(.horizontal, 14)
             .padding(.vertical, 7)
             .background(.ultraThinMaterial, in: Capsule())
             .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.65), lineWidth: 1))
-            .padding(.bottom, 64)
+            .padding(.bottom, 84)
+            .allowsHitTesting(false)
             .transition(.move(edge: .bottom).combined(with: .opacity))
         }
 
@@ -44,7 +45,7 @@ public struct MainWorkspaceView: View {
           .padding(.horizontal, 14)
           .padding(.vertical, 8)
           .background(.ultraThinMaterial, in: Capsule())
-          .padding(.bottom, 108)
+          .padding(.bottom, 118)
         }
       }
       .animation(.easeOut(duration: 0.18), value: store.statusToast)
@@ -53,7 +54,11 @@ public struct MainWorkspaceView: View {
       }
     }
     .navigationTitle(store.selectedItem?.filename ?? "Social Darkroom")
-    .navigationSubtitle(store.sourceLabel)
+    .navigationSubtitle(
+      store.previewOutputSize.width > 0
+        ? "\(store.sourceLabel) • \(Int(store.previewOutputSize.width))×\(Int(store.previewOutputSize.height))"
+        : store.sourceLabel
+    )
     .toolbar {
       ToolbarItemGroup(placement: .navigation) {
         Button { store.openFolderPanel() } label: {
@@ -70,20 +75,18 @@ public struct MainWorkspaceView: View {
       ToolbarItem(placement: .principal) {
         Picker("Mode", selection: $store.workspaceMode) {
           ForEach(WorkspaceMode.allCases) { m in
-            Label(m.label, systemImage: m.symbol).tag(m)
+            Text(m.label).tag(m)
           }
         }
         .pickerStyle(.segmented)
-        .frame(width: 280)
+        .frame(width: 320)
+        .help("Switch Workspace (⌘1 Darkroom / ⌘2 IG Grid / ⌘3 Carousel)")
       }
 
       ToolbarItemGroup(placement: .primaryAction) {
         Button {
-          if let item = store.selectedItem, let url = store.makeShareFileURL(for: item) {
-            let picker = NSSharingServicePicker(items: [url])
-            if let window = NSApp.keyWindow, let view = window.contentView {
-              picker.show(relativeTo: NSRect(x: view.bounds.midX, y: view.bounds.maxY - 48, width: 1, height: 1), of: view, preferredEdge: .minY)
-            }
+          if let item = store.selectedItem {
+            store.shareItem(item)
           }
         } label: {
           Label("Share", systemImage: "square.and.arrow.up")
@@ -109,7 +112,96 @@ public struct MainWorkspaceView: View {
         .help("Toggle Inspector (⌘I)")
       }
     }
+    .sheet(isPresented: $store.showShortcutsSheet) {
+      ShortcutsGuideView {
+        store.showShortcutsSheet = false
+      }
+    }
     .frame(minWidth: 1120, minHeight: 720)
     .preferredColorScheme(.dark)
+  }
+}
+
+private struct ShortcutsGuideView: View {
+  let onDismiss: () -> Void
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 16) {
+      HStack {
+        VStack(alignment: .leading, spacing: 2) {
+          Text("Keyboard, Mouse & Touch Guide")
+            .font(.title3.weight(.semibold))
+          Text("Designed for fast culling, direct manipulation, and trackpad gestures.")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+        Spacer()
+        Button("Done") { onDismiss() }
+          .keyboardShortcut(.cancelAction)
+          .buttonStyle(.borderedProminent)
+      }
+
+      Divider()
+
+      HStack(alignment: .top, spacing: 24) {
+        shortcutColumn("Keyboard") {
+          row("← / → (↑ / ↓ Grid)", "Step photo / slide / grid row")
+          row("Return", "Open Grid/Carousel item in Darkroom")
+          row("Space (hold)", "View original ungraded photo")
+          row("P / X / U", "Pick / Reject / Clear flag")
+          row("1 – 4", "Toggle Carousel deck assignment")
+          row("[ / ]", "Previous / Next film look")
+          row("\\  /  G  /  C", "Split compare / Safe zone / Reframe")
+          row("Z  /  ⌘+ / ⌘- / ⌘0", "200% loupe / Zoom / Fit")
+          row("⌘1 / ⌘2 / ⌘3", "Darkroom / IG Grid / Carousel")
+          row("⌘Z / ⌘⇧Z", "Undo / Redo grade")
+          row("⌘⌥C / ⌘⌥V / ⌘⇧R", "Copy / Paste / Reset grade")
+          row("⌘E / ⌘⇧E", "Export current / batch picks")
+          row("Esc", "Exit guide, reframe, or zoom")
+        }
+
+        shortcutColumn("Mouse & Trackpad / Touch") {
+          row("Pinch (2 fingers)", "Smooth zoom 100% – 400%")
+          row("Two-finger swipe", "Flick prev / next photo or slide")
+          row("Double-click / tap", "Toggle 200% loupe (Darkroom) / Edit (Grid)")
+          row("Drag on zoomed photo", "Pan around the image")
+          row("Drag in Reframe mode", "Reposition crop inside frame")
+          row("Drag Split divider", "Slide anywhere along the 44pt bar")
+          row("Hold Eye button", "Touch/mouse original preview")
+          row("Right-click anywhere", "Quick cull, carousel, grade & Finder menu")
+          row("Drag ‘Drag’ pill", "Export photo to Finder / Messages")
+          row("Slider reset icon", "1-tap reset (or double-click label)")
+        }
+      }
+    }
+    .padding(24)
+    .frame(width: 700)
+  }
+
+  private func shortcutColumn<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text(title.uppercased())
+        .font(.system(size: 11, weight: .semibold))
+        .foregroundStyle(Color.accentColor)
+        .tracking(0.5)
+      content()
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  private func row(_ key: String, _ desc: String) -> some View {
+    HStack(alignment: .top, spacing: 10) {
+      Text(key)
+        .font(.system(size: 11, weight: .semibold).monospaced())
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
+        .background(Color.secondary.opacity(0.18), in: RoundedRectangle(cornerRadius: 4))
+        .frame(width: 152, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+      Text(desc)
+        .font(.system(size: 11.5))
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
   }
 }

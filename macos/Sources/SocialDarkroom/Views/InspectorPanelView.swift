@@ -3,210 +3,360 @@ import SwiftUI
 public struct InspectorPanelView: View {
   @Bindable var store: DarkroomStore
 
+  @State private var showPlatform = true
+  @State private var showLooks = true
+  @State private var showTone = true
+  @State private var showFinishing = true
+
   public init(store: DarkroomStore) {
     self.store = store
   }
 
   public var body: some View {
-    ScrollView {
-      VStack(alignment: .leading, spacing: 16) {
-        HistogramView(data: store.histogram)
+    VStack(spacing: 0) {
+      ScrollView {
+        VStack(alignment: .leading, spacing: 14) {
+          HistogramView(data: store.histogram)
 
-        if let item = store.selectedItem {
-          // Platform & Framing
-          section("Platform & Framing") {
-            Picker("Preset", selection: Binding(
-              get: { item.params.platform },
-              set: { val in store.updateSelectedParams { $0.platform = val } }
-            )) {
-              ForEach(PlatformPreset.allCases) { p in
-                Text(p.label).tag(p)
-              }
-            }
-            .labelsHidden()
-
-            Picker("Border", selection: Binding(
-              get: { item.params.border },
-              set: { val in store.updateSelectedParams { $0.border = val } }
-            )) {
-              ForEach(BorderMode.allCases) { b in
-                Text(b.label).tag(b)
-              }
-            }
-            .pickerStyle(.segmented)
-
-            slider("Crop Y", value: item.params.cropY, range: 0...1, defaultVal: 0.3, fmt: "%.2f") { v in
-              store.updateSelectedParams(recordUndo: false) { $0.cropY = v }
-            }
-            slider("Crop X", value: item.params.cropX, range: 0...1, defaultVal: 0.5, fmt: "%.2f") { v in
-              store.updateSelectedParams(recordUndo: false) { $0.cropX = v }
-            }
-          }
-
-          Divider()
-
-          // Looks & .cube LUTs
-          section("Looks & .cube LUTs") {
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 6) {
-              ForEach(LookPreset.allCases) { lk in
-                Button {
-                  store.applyLook(lk)
-                } label: {
-                  Text(lk.label)
-                    .font(.system(size: 11.5, weight: item.params.look == lk && item.params.customLUTPath == nil ? .semibold : .regular))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
-                    .background(
-                      item.params.look == lk && item.params.customLUTPath == nil ? Color.accentColor.opacity(0.22) : Color.secondary.opacity(0.12),
-                      in: RoundedRectangle(cornerRadius: 6)
-                    )
-                    .foregroundStyle(item.params.look == lk && item.params.customLUTPath == nil ? Color.accentColor : Color.primary)
+          if let item = store.selectedItem {
+            DisclosureGroup(isExpanded: $showPlatform) {
+              VStack(alignment: .leading, spacing: 8) {
+                Picker("Preset", selection: Binding(
+                  get: { item.params.platform },
+                  set: { val in store.updateSelectedParams { $0.platform = val } }
+                )) {
+                  ForEach(PlatformPreset.allCases) { p in
+                    Text(p.label).tag(p)
+                  }
                 }
-                .buttonStyle(.plain)
+                .labelsHidden()
+
+                Picker("Border", selection: Binding(
+                  get: { item.params.border },
+                  set: { val in store.updateSelectedParams { $0.border = val } }
+                )) {
+                  ForEach(BorderMode.allCases) { b in
+                    Text(b.label).tag(b)
+                  }
+                }
+                .pickerStyle(.segmented)
+
+                DarkroomSlider(
+                  label: "Crop Y",
+                  value: item.params.cropY,
+                  range: 0...1,
+                  defaultValue: 0.3,
+                  format: "%.2f",
+                  onEditingChanged: { editing in
+                    if editing { store.beginInteractionEdit() } else { store.endInteractionEdit() }
+                  },
+                  onChange: { v in
+                    store.updateSelectedParams(recordUndo: false) { $0.cropY = v }
+                  },
+                  onReset: {
+                    store.updateSelectedParams(recordUndo: true) { $0.cropY = 0.3 }
+                  }
+                )
+
+                DarkroomSlider(
+                  label: "Crop X",
+                  value: item.params.cropX,
+                  range: 0...1,
+                  defaultValue: 0.5,
+                  format: "%.2f",
+                  onEditingChanged: { editing in
+                    if editing { store.beginInteractionEdit() } else { store.endInteractionEdit() }
+                  },
+                  onChange: { v in
+                    store.updateSelectedParams(recordUndo: false) { $0.cropX = v }
+                  },
+                  onReset: {
+                    store.updateSelectedParams(recordUndo: true) { $0.cropX = 0.5 }
+                  }
+                )
               }
+              .padding(.top, 8)
+            } label: {
+              SectionHeaderLabel("Platform & Framing")
             }
 
-            HStack(spacing: 8) {
-              Button("Load .cube…") {
-                store.openCustomLUTPanel()
+            Divider()
+
+            DisclosureGroup(isExpanded: $showLooks) {
+              VStack(alignment: .leading, spacing: 8) {
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 6) {
+                  ForEach(LookPreset.allCases) { lk in
+                    let isSelected = item.params.look == lk && item.params.customLUTPath == nil
+                    LookPillButton(title: lk.label, isSelected: isSelected) {
+                      store.applyLook(lk)
+                    }
+                  }
+                }
+
+                HStack(spacing: 8) {
+                  Button("Load .cube…") {
+                    store.openCustomLUTPanel()
+                  }
+                  .font(.caption)
+                  .frame(maxWidth: .infinity)
+                  Button("Bake 33-pt .cube…") {
+                    store.bakeCubeLUTPanel()
+                  }
+                  .font(.caption)
+                  .frame(maxWidth: .infinity)
+                }
+
+                if let custom = item.params.customLUTPath {
+                  Text("Custom: \(URL(fileURLWithPath: custom).lastPathComponent)")
+                    .font(.caption2)
+                    .foregroundStyle(Color.accentColor)
+                    .lineLimit(1)
+                }
+
+                let defaultLUT = item.params.look.defaultParameters().lutIntensity
+                DarkroomSlider(
+                  label: "LUT Intensity",
+                  value: item.params.lutIntensity,
+                  range: 0...1,
+                  defaultValue: defaultLUT,
+                  format: "%.0f%%",
+                  scale: 100,
+                  onEditingChanged: { editing in
+                    if editing { store.beginInteractionEdit() } else { store.endInteractionEdit() }
+                  },
+                  onChange: { v in
+                    store.updateSelectedParams(recordUndo: false) { $0.lutIntensity = v }
+                  },
+                  onReset: {
+                    store.updateSelectedParams(recordUndo: true) { $0.lutIntensity = defaultLUT }
+                  }
+                )
               }
+              .padding(.top, 8)
+            } label: {
+              SectionHeaderLabel("Looks & .cube LUTs")
+            }
+
+            Divider()
+
+            DisclosureGroup(isExpanded: $showTone) {
+              VStack(alignment: .leading, spacing: 8) {
+                sliderRow("Exposure (EV)", value: item.params.exposureEV, range: -2.0...2.0, defaultVal: 0, fmt: "%+.2f") { $0.exposureEV = $1 }
+                sliderRow("Contrast", value: item.params.contrast, range: -0.35...0.45, defaultVal: 0, fmt: "%+.2f") { $0.contrast = $1 }
+                sliderRow("Highlights", value: item.params.highlights, range: -100...100, defaultVal: 0, fmt: "%+.0f") { $0.highlights = $1 }
+                sliderRow("Shadows", value: item.params.shadows, range: -100...100, defaultVal: 0, fmt: "%+.0f") { $0.shadows = $1 }
+                sliderRow("Temp (K)", value: item.params.temperature, range: -1500...1500, defaultVal: 0, fmt: "%+.0f") { $0.temperature = $1 }
+                sliderRow("Tint", value: item.params.tint, range: -100...100, defaultVal: 0, fmt: "%+.0f") { $0.tint = $1 }
+                sliderRow("Saturation", value: item.params.saturation, range: -1.0...0.5, defaultVal: 0, fmt: "%+.2f") { $0.saturation = $1 }
+                sliderRow("Vibrance", value: item.params.vibrance, range: -100...100, defaultVal: 0, fmt: "%+.0f") { $0.vibrance = $1 }
+              }
+              .padding(.top, 8)
+            } label: {
+              SectionHeaderLabel("Tone & Color")
+            }
+
+            Divider()
+
+            DisclosureGroup(isExpanded: $showFinishing) {
+              VStack(alignment: .leading, spacing: 8) {
+                sliderRow("Clarity", value: item.params.clarity, range: -100...100, defaultVal: 0, fmt: "%+.0f") { $0.clarity = $1 }
+                sliderRow("Fade", value: item.params.fade, range: 0...0.45, defaultVal: 0, fmt: "%.2f") { $0.fade = $1 }
+                sliderRow("Grain", value: item.params.grain, range: 0...60, defaultVal: 0, fmt: "%.0f") { $0.grain = $1 }
+                sliderRow("Vignette", value: item.params.vignette, range: 0...1.0, defaultVal: 0, fmt: "%.2f") { $0.vignette = $1 }
+              }
+              .padding(.top, 8)
+            } label: {
+              SectionHeaderLabel("Film & Finishing")
+            }
+          } else {
+            Text("Select a photo to adjust exposure, LUTs, framing, and export settings.")
               .font(.caption)
-              Button("Bake 33-pt .cube…") {
-                store.bakeCubeLUTPanel()
-              }
-              .font(.caption)
-            }
-
-            if let custom = item.params.customLUTPath {
-              Text("Custom: \(URL(fileURLWithPath: custom).lastPathComponent)")
-                .font(.caption2)
-                .foregroundStyle(Color.accentColor)
-                .lineLimit(1)
-            }
-
-            slider("LUT Intensity", value: item.params.lutIntensity, range: 0...1, defaultVal: 0.5, fmt: "%.0f%%", scale: 100) { v in
-              store.updateSelectedParams(recordUndo: false) { $0.lutIntensity = v }
-            }
+              .foregroundStyle(.secondary)
           }
+        }
+        .padding(14)
+      }
 
-          Divider()
-
-          // Tone & Color (Brightroom)
-          section("Tone & Color") {
-            slider("Exposure (EV)", value: item.params.exposureEV, range: -2.0...2.0, defaultVal: 0, fmt: "%+.2f") { v in
-              store.updateSelectedParams(recordUndo: false) { $0.exposureEV = v }
-            }
-            slider("Contrast", value: item.params.contrast, range: -0.35...0.45, defaultVal: 0, fmt: "%+.2f") { v in
-              store.updateSelectedParams(recordUndo: false) { $0.contrast = v }
-            }
-            slider("Highlights", value: item.params.highlights, range: -100...100, defaultVal: 0, fmt: "%+.0f") { v in
-              store.updateSelectedParams(recordUndo: false) { $0.highlights = v }
-            }
-            slider("Shadows", value: item.params.shadows, range: -100...100, defaultVal: 0, fmt: "%+.0f") { v in
-              store.updateSelectedParams(recordUndo: false) { $0.shadows = v }
-            }
-            slider("Temp (K)", value: item.params.temperature, range: -1500...1500, defaultVal: 0, fmt: "%+.0f") { v in
-              store.updateSelectedParams(recordUndo: false) { $0.temperature = v }
-            }
-            slider("Tint", value: item.params.tint, range: -100...100, defaultVal: 0, fmt: "%+.0f") { v in
-              store.updateSelectedParams(recordUndo: false) { $0.tint = v }
-            }
-            slider("Saturation", value: item.params.saturation, range: -1.0...0.5, defaultVal: 0, fmt: "%+.2f") { v in
-              store.updateSelectedParams(recordUndo: false) { $0.saturation = v }
-            }
-            slider("Vibrance", value: item.params.vibrance, range: -100...100, defaultVal: 0, fmt: "%+.0f") { v in
-              store.updateSelectedParams(recordUndo: false) { $0.vibrance = v }
-            }
-          }
-
-          Divider()
-
-          // Film & Finishing
-          section("Film & Finishing") {
-            slider("Clarity", value: item.params.clarity, range: -100...100, defaultVal: 0, fmt: "%+.0f") { v in
-              store.updateSelectedParams(recordUndo: false) { $0.clarity = v }
-            }
-            slider("Fade", value: item.params.fade, range: 0...0.45, defaultVal: 0, fmt: "%.2f") { v in
-              store.updateSelectedParams(recordUndo: false) { $0.fade = v }
-            }
-            slider("Grain", value: item.params.grain, range: 0...60, defaultVal: 0, fmt: "%.0f") { v in
-              store.updateSelectedParams(recordUndo: false) { $0.grain = v }
-            }
-            slider("Vignette", value: item.params.vignette, range: 0...1.0, defaultVal: 0, fmt: "%.2f") { v in
-              store.updateSelectedParams(recordUndo: false) { $0.vignette = v }
-            }
-          }
-
-          Divider()
-
-          // Culling & Actions
+      // Sticky bottom culling & reset footer (always reachable without scrolling)
+      if let item = store.selectedItem {
+        Divider()
+        VStack(spacing: 8) {
           HStack(spacing: 8) {
-            Button("Pick (P)") { store.setFlag(.pick, advance: false) }
-              .tint(item.flag == .pick ? .green : .secondary)
-            Button("Reject (X)") { store.setFlag(.reject, advance: false) }
-              .tint(item.flag == .reject ? .red : .secondary)
-            Spacer()
-            Button("Reset") { store.resetCurrentGrade() }
-              .font(.caption)
+            Button {
+              store.setFlag(item.flag == .pick ? .none : .pick, advance: false)
+            } label: {
+              Label("Pick", systemImage: item.flag == .pick ? "checkmark.circle.fill" : "checkmark.circle")
+                .frame(maxWidth: .infinity, minHeight: 24)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(item.flag == .pick ? .green : Color.secondary.opacity(0.32))
+            .help("Pick Photo (P)")
+
+            Button {
+              store.setFlag(item.flag == .reject ? .none : .reject, advance: false)
+            } label: {
+              Label("Reject", systemImage: item.flag == .reject ? "xmark.circle.fill" : "xmark.circle")
+                .frame(maxWidth: .infinity, minHeight: 24)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(item.flag == .reject ? .red : Color.secondary.opacity(0.32))
+            .help("Reject Photo (X)")
           }
 
           HStack(spacing: 6) {
-            Text("Carousel:")
+            Text("Carousel")
               .font(.caption)
               .foregroundStyle(.secondary)
             ForEach(1...4, id: \.self) { n in
-              Button("\(n)") { store.toggleCarousel(n) }
-                .font(.caption.weight(.semibold))
-                .padding(.horizontal, 8).padding(.vertical, 3)
-                .background(item.carousel == n ? Color.accentColor : Color.secondary.opacity(0.16), in: RoundedRectangle(cornerRadius: 5))
-                .foregroundStyle(item.carousel == n ? .black : .primary)
-                .buttonStyle(.plain)
+              Button {
+                store.toggleCarousel(n)
+              } label: {
+                Text("\(n)")
+                  .font(.caption.weight(.semibold))
+                  .frame(minWidth: 28, minHeight: 26)
+                  .background(
+                    item.carousel == n ? Color.accentColor : Color.secondary.opacity(0.18),
+                    in: RoundedRectangle(cornerRadius: 6)
+                  )
+                  .foregroundStyle(item.carousel == n ? .white : .primary)
+              }
+              .buttonStyle(.plain)
+              .help("Toggle Carousel \(n) (Key \(n))")
             }
-          }
-        } else {
-          Text("Select a photo to adjust exposure, LUTs, framing, and export settings.")
+            Spacer()
+            Button("Reset") {
+              store.resetCurrentGrade()
+            }
             .font(.caption)
-            .foregroundStyle(.secondary)
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .help("Reset Grade (⌘⇧R)")
+          }
         }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(.ultraThinMaterial)
       }
-      .padding(14)
     }
-    .frame(minWidth: 270, idealWidth: 300, maxWidth: 340)
+    .frame(minWidth: 278, idealWidth: 304, maxWidth: 350)
   }
 
-  private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-    VStack(alignment: .leading, spacing: 8) {
-      Text(title.uppercased())
-        .font(.system(size: 11, weight: .semibold))
-        .foregroundStyle(.secondary)
-        .tracking(0.5)
-      content()
-    }
-  }
-
-  private func slider(
+  private func sliderRow(
     _ label: String,
     value: Double,
     range: ClosedRange<Double>,
     defaultVal: Double,
     fmt: String,
-    scale: Double = 1.0,
-    onChange: @escaping @MainActor (Double) -> Void
+    setter: @escaping @MainActor (inout GradeParameters, Double) -> Void
   ) -> some View {
-    VStack(spacing: 2) {
-      HStack {
+    DarkroomSlider(
+      label: label,
+      value: value,
+      range: range,
+      defaultValue: defaultVal,
+      format: fmt,
+      onEditingChanged: { editing in
+        if editing { store.beginInteractionEdit() } else { store.endInteractionEdit() }
+      },
+      onChange: { v in
+        store.updateSelectedParams(recordUndo: false) { p in setter(&p, v) }
+      },
+      onReset: {
+        store.updateSelectedParams(recordUndo: true) { p in setter(&p, defaultVal) }
+      }
+    )
+  }
+}
+
+private struct SectionHeaderLabel: View {
+  let title: String
+  init(_ title: String) { self.title = title }
+
+  var body: some View {
+    Text(title.uppercased())
+      .font(.system(size: 11, weight: .semibold))
+      .foregroundStyle(.secondary)
+      .tracking(0.5)
+  }
+}
+
+private struct LookPillButton: View {
+  let title: String
+  let isSelected: Bool
+  let action: () -> Void
+
+  @State private var isHovering = false
+
+  var body: some View {
+    Button(action: action) {
+      Text(title)
+        .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+        .lineLimit(1)
+        .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+        .padding(.horizontal, 9)
+        .background(
+          isSelected
+            ? Color.accentColor
+            : (isHovering ? Color.secondary.opacity(0.24) : Color.secondary.opacity(0.14)),
+          in: RoundedRectangle(cornerRadius: 7)
+        )
+        .foregroundStyle(isSelected ? Color.white : Color.primary)
+        .contentShape(RoundedRectangle(cornerRadius: 7))
+    }
+    .buttonStyle(.plain)
+    .onHover { isHovering = $0 }
+    .accessibilityAddTraits(isSelected ? .isSelected : [])
+  }
+}
+
+private struct DarkroomSlider: View {
+  let label: String
+  let value: Double
+  let range: ClosedRange<Double>
+  let defaultValue: Double
+  let format: String
+  var scale: Double = 1.0
+  let onEditingChanged: @MainActor (Bool) -> Void
+  let onChange: @MainActor (Double) -> Void
+  let onReset: @MainActor () -> Void
+
+  private var isModified: Bool {
+    abs(value - defaultValue) > 0.005
+  }
+
+  var body: some View {
+    VStack(spacing: 3) {
+      HStack(spacing: 6) {
         Text(label)
           .font(.system(size: 11.5))
-          .onTapGesture(count: 2) { onChange(defaultVal) }
-          .help("Double-click to reset")
+          .onTapGesture(count: 2) { onReset() }
+          .help("Double-click to reset \(label)")
         Spacer()
-        Text(String(format: fmt, value * scale))
-          .font(.system(size: 11).monospacedDigit())
-          .foregroundStyle(Color.accentColor)
+        if isModified {
+          Button {
+            onReset()
+          } label: {
+            Image(systemName: "arrow.counterclockwise")
+              .font(.system(size: 9.5, weight: .semibold))
+              .foregroundStyle(.secondary)
+              .frame(width: 20, height: 20)
+              .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .help("Reset \(label)")
+          .accessibilityLabel("Reset \(label)")
+        }
+        Text(String(format: format, value * scale))
+          .font(.system(size: 11.5, weight: isModified ? .semibold : .regular).monospacedDigit())
+          .foregroundStyle(isModified ? Color.accentColor : Color.secondary)
+          .onTapGesture(count: 2) { onReset() }
       }
-      Slider(value: Binding(get: { value }, set: onChange), in: range)
-        .controlSize(.small)
+      Slider(
+        value: Binding(get: { value }, set: onChange),
+        in: range,
+        onEditingChanged: onEditingChanged
+      )
+      .controlSize(.regular)
     }
   }
 }

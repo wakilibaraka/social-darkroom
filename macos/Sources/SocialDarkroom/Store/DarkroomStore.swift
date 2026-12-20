@@ -17,12 +17,19 @@ public final class DarkroomStore {
   public var workspaceMode: WorkspaceMode = .darkroom
   public var sidebarFilter: SidebarFilter = .all
   public var activeCarouselDeck: Int = 1
+  public var activeCarouselSlideIndex: Int = 0
 
   public var showInspector: Bool = true
   public var showSplitCompare: Bool = false
   public var splitPosition: Double = 0.5
   public var holdOriginal: Bool = false
   public var showSafeZone: Bool = false
+
+  public var isScrubbing: Bool = false
+  public var zoomScale: Double = 1.0
+  public var panOffset: CGSize = .zero
+  public var isReframeMode: Bool = false
+  public var showShortcutsSheet: Bool = false
 
   public var previewAfter: CGImage? = nil
   public var previewBefore: CGImage? = nil
@@ -40,11 +47,23 @@ public final class DarkroomStore {
 
   private var undoStack: [String: [GradeParameters]] = [:]
   private var redoStack: [String: [GradeParameters]] = [:]
+  private var pendingUndoSnapshot: (id: String, params: GradeParameters)? = nil
   private var renderTask: Task<Void, Never>? = nil
   private var toastTask: Task<Void, Never>? = nil
   private var dragCache: [String: URL] = [:]
+  private var prewarmTask: Task<Void, Never>? = nil
 
   public init() {}
+
+  public var canUndo: Bool {
+    guard let id = selectedID else { return false }
+    return !(undoStack[id]?.isEmpty ?? true)
+  }
+
+  public var canRedo: Bool {
+    guard let id = selectedID else { return false }
+    return !(redoStack[id]?.isEmpty ?? true)
+  }
 
   public var selectedIndex: Int? {
     guard let id = selectedID else { return nil }
@@ -204,7 +223,12 @@ public final class DarkroomStore {
   public func select(_ id: String) {
     guard selectedID != id else { return }
     selectedID = id
-    scheduleRender()
+    zoomScale = 1.0
+    panOffset = .zero
+    isReframeMode = false
+    pendingUndoSnapshot = nil
+    isScrubbing = false
+    scheduleRender(immediate: true)
   }
 
   public func stepSelection(_ delta: Int) {
@@ -218,6 +242,92 @@ public final class DarkroomStore {
     select(list[next].id)
   }
 
+  public func stepGridSelection(rowDelta: Int, colDelta: Int, items list: [PhotoItem]) {
+    guard !list.isEmpty else { return }
+    guard let cur = selectedID, let idx = list.firstIndex(where: { $0.id == cur }) else {
+      select(list[0].id)
+      return
+    }
+    let next = max(0, min(list.count - 1, idx + colDelta + rowDelta * 3))
+    select(list[next].id)
+  }
+
+  public func stepCarouselSlide(_ delta: Int) {
+    let deck = carouselItems(activeCarouselDeck)
+    guard !deck.isEmpty else {
+      activeCarouselSlideIndex = 0
+      return
+    }
+    let clamped = min(max(activeCarouselSlideIndex, 0), deck.count - 1)
+    let next = min(max(clamped + delta, 0), deck.count - 1)
+    activeCarouselSlideIndex = next
+    let target = deck[next]
+    if gridPreviews[target.id] == nil {
+      refreshGridPreview(for: target)
+    }
+  }
+
+  public func zoomIn() {
+    zoomScale = min(4.0, (zoomScale * 1.25 * 100).rounded() / 100)
+  }
+
+  public func zoomOut() {
+    zoomScale = max(1.0, (zoomScale / 1.25 * 100).rounded() / 100)
+    if zoomScale <= 1.01 {
+      zoomScale = 1.0
+      panOffset = .zero
+    }
+  }
+
+  public func resetZoom() {
+    zoomScale = 1.0
+    panOffset = .zero
+  }
+
+  public func toggleLoupeZoom() {
+    if zoomScale > 1.05 {
+      resetZoom()
+    } else {
+      zoomScale = 2.0
+    }
+  }
+
+  public func nudgeCrop(dx: Double, dy: Double) {
+    updateSelectedParams(recordUndo: true) { p in
+      p.cropX = min(max(p.cropX + dx, 0), 1)
+      p.cropY = min(max(p.cropY + dy, 0), 1)
+    }
+  }
+
+  public func beginInteractionEdit() {
+    guard let item = selectedItem else { return }
+    if pendingUndoSnapshot == nil {
+      pendingUndoSnapshot = (id: item.id, params: item.params)
+    }
+    isScrubbing = true
+  }
+
+  public func endInteractionEdit() {
+    defer {
+      pendingUndoSnapshot = nil
+      isScrubbing = false
+    }
+    guard let snap = pendingUndoSnapshot,
+          let idx = selectedIndex,
+          items[idx].id == snap.id else {
+      scheduleRender(immediate: true)
+      return
+    }
+    if items[idx].params != snap.params {
+      undoStack[snap.id, default: []].append(snap.params)
+      if undoStack[snap.id]!.count > 40 { undoStack[snap.id]!.removeFirst() }
+      redoStack[snap.id] = []
+      dragCache.removeValue(forKey: snap.id)
+      gridPreviews.removeValue(forKey: snap.id)
+    }
+    scheduleRender(immediate: true)
+  }
+
   public func updateSelectedParams(recordUndo: Bool = true, _ mutate: (inout GradeParameters) -> Void) {
     guard let idx = selectedIndex else { return }
     let id = items[idx].id
@@ -228,8 +338,14 @@ public final class DarkroomStore {
       undoStack[id, default: []].append(before)
       if undoStack[id]!.count > 40 { undoStack[id]!.removeFirst() }
       redoStack[id] = []
+    } else if pendingUndoSnapshot == nil {
+      // Handle single click-to-jump on sliders where set may fire without onEditingChanged(true).
+      undoStack[id, default: []].append(before)
+      if undoStack[id]!.count > 40 { undoStack[id]!.removeFirst() }
+      redoStack[id] = []
     }
     dragCache.removeValue(forKey: id)
+    gridPreviews.removeValue(forKey: id)
     scheduleRender()
   }
 
@@ -237,6 +353,16 @@ public final class DarkroomStore {
     updateSelectedParams { current in
       current = look.defaultParameters(keeping: current)
     }
+  }
+
+  public func cycleLook(_ delta: Int) {
+    guard let item = selectedItem else { return }
+    let all = LookPreset.allCases
+    guard let idx = all.firstIndex(of: item.params.look) else { return }
+    let next = (idx + delta + all.count) % all.count
+    let look = all[next]
+    applyLook(look)
+    showToast("Look: \(look.label)")
   }
 
   public func resetCurrentGrade() {
@@ -266,7 +392,10 @@ public final class DarkroomStore {
     guard let prev = undoStack[id]?.popLast() else { return }
     redoStack[id, default: []].append(items[idx].params)
     items[idx].params = prev
-    scheduleRender()
+    dragCache.removeValue(forKey: id)
+    gridPreviews.removeValue(forKey: id)
+    scheduleRender(immediate: true)
+    showToast("Undo grade")
   }
 
   public func redo() {
@@ -275,7 +404,10 @@ public final class DarkroomStore {
     guard let next = redoStack[id]?.popLast() else { return }
     undoStack[id, default: []].append(items[idx].params)
     items[idx].params = next
-    scheduleRender()
+    dragCache.removeValue(forKey: id)
+    gridPreviews.removeValue(forKey: id)
+    scheduleRender(immediate: true)
+    showToast("Redo grade")
   }
 
   public func copyGrade() {
@@ -295,6 +427,29 @@ public final class DarkroomStore {
     showToast("Pasted grade")
   }
 
+  public func pasteGrade(to itemID: String) {
+    guard let grade = copiedGrade else {
+      showToast("Copy a grade first (⌘⌥C)")
+      return
+    }
+    guard let idx = items.firstIndex(where: { $0.id == itemID }) else { return }
+    let before = items[idx].params
+    items[idx].params = items[idx].params.applyingGrade(from: grade)
+    if items[idx].params != before {
+      undoStack[itemID, default: []].append(before)
+      if undoStack[itemID]!.count > 40 { undoStack[itemID]!.removeFirst() }
+      redoStack[itemID] = []
+      dragCache.removeValue(forKey: itemID)
+      gridPreviews.removeValue(forKey: itemID)
+      if itemID == selectedID {
+        scheduleRender(immediate: true)
+      } else {
+        refreshGridPreview(for: items[idx])
+      }
+    }
+    showToast("Pasted grade to \(items[idx].filename)")
+  }
+
   public func pasteGradeToPicks() {
     guard let grade = copiedGrade else {
       showToast("Copy a grade first (⌘⌥C)")
@@ -302,24 +457,34 @@ public final class DarkroomStore {
     }
     var count = 0
     for i in items.indices where items[i].flag == .pick {
+      let id = items[i].id
+      let before = items[i].params
       items[i].params = items[i].params.applyingGrade(from: grade)
-      dragCache.removeValue(forKey: items[i].id)
+      if items[i].params != before {
+        undoStack[id, default: []].append(before)
+        if undoStack[id]!.count > 40 { undoStack[id]!.removeFirst() }
+        redoStack[id] = []
+      }
+      dragCache.removeValue(forKey: id)
+      gridPreviews.removeValue(forKey: id)
       count += 1
     }
-    scheduleRender()
+    scheduleRender(immediate: true)
     showToast("Applied grade to \(count) pick\(count == 1 ? "" : "s")")
   }
 
   // MARK: - Culling & Carousel Tagging
 
-  public func setFlag(_ flag: CullFlag, advance: Bool = true) {
-    guard let idx = selectedIndex else { return }
+  public func setFlag(_ flag: CullFlag, for itemID: String? = nil, advance: Bool = true) {
+    let targetID = itemID ?? selectedID
+    guard let targetID, let idx = items.firstIndex(where: { $0.id == targetID }) else { return }
     items[idx].flag = flag
-    if advance { stepSelection(1) }
+    if advance && targetID == selectedID { stepSelection(1) }
   }
 
-  public func toggleCarousel(_ number: Int) {
-    guard let idx = selectedIndex else { return }
+  public func toggleCarousel(_ number: Int, for itemID: String? = nil) {
+    let targetID = itemID ?? selectedID
+    guard let targetID, let idx = items.firstIndex(where: { $0.id == targetID }) else { return }
     if items[idx].carousel == number {
       items[idx].carousel = nil
       showToast("Removed from Carousel \(number)")
@@ -332,28 +497,35 @@ public final class DarkroomStore {
 
   // MARK: - Live Metal Preview
 
-  public func scheduleRender() {
+  public func scheduleRender(immediate: Bool = false) {
     renderTask?.cancel()
     guard let item = selectedItem else { return }
     let eng = engine
     let targetID = item.id
     let url = item.url
     let params = item.params
+    let scrubbing = isScrubbing
+    let maxDim: CGFloat = scrubbing ? 720 : 1400
+    let delayMs: Int = scrubbing ? 16 : (immediate ? 0 : 28)
 
     isRendering = true
     renderTask = Task {
-      try? await Task.sleep(for: .milliseconds(35))
+      if delayMs > 0 {
+        try? await Task.sleep(for: .milliseconds(delayMs))
+      }
       if Task.isCancelled { return }
       do {
         let result = try await Task.detached(priority: .userInitiated) {
-          try eng.renderPreview(url: url, params: params, maxDimension: 1200)
+          try eng.renderPreview(url: url, params: params, maxDimension: maxDim)
         }.value
         if Task.isCancelled || self.selectedID != targetID { return }
         self.previewAfter = result.after
         self.previewBefore = result.before
         self.previewOutputSize = result.outputSize
         self.histogram = result.histogram
-        self.gridPreviews[targetID] = result.after
+        if !scrubbing {
+          self.gridPreviews[targetID] = result.after
+        }
       } catch {
         if !Task.isCancelled {
           self.showToast("Preview error: \(error.localizedDescription)")
@@ -367,9 +539,8 @@ public final class DarkroomStore {
 
   // MARK: - Export, Drag-Out & Recipe Save
 
-  public func exportCurrent() {
-    guard let idx = selectedIndex else { return }
-    let item = items[idx]
+  public func exportItem(_ item: PhotoItem) {
+    guard let idx = items.firstIndex(where: { $0.id == item.id }) else { return }
     let outDir = exportDirectory ?? item.url.deletingLastPathComponent().appendingPathComponent("Social_Exports")
     let outName = item.outputName ?? "\(item.url.deletingPathExtension().lastPathComponent)_\(item.params.platform.rawValue)_\(item.params.look.rawValue).jpg"
     let destURL = item.outputFolder.map { outDir.appendingPathComponent($0).appendingPathComponent(outName) } ?? outDir.appendingPathComponent(outName)
@@ -388,6 +559,73 @@ public final class DarkroomStore {
         self.showToast("Export failed: \(error.localizedDescription)")
       }
       self.isExporting = false
+    }
+  }
+
+  public func exportCurrent() {
+    guard let item = selectedItem else { return }
+    exportItem(item)
+  }
+
+  public func revealInFinder(_ item: PhotoItem) {
+    NSWorkspace.shared.activateFileViewerSelecting([item.url])
+  }
+
+  public func shareItem(_ item: PhotoItem) {
+    if let cached = dragCache[item.id], FileManager.default.fileExists(atPath: cached.path) {
+      presentSharePicker(for: cached)
+      return
+    }
+    let eng = engine
+    let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("SocialDarkroomShare")
+    let outName = "\(item.url.deletingPathExtension().lastPathComponent)_\(item.params.platform.rawValue).jpg"
+    let dest = tmpDir.appendingPathComponent(outName)
+    isExporting = true
+    Task {
+      do {
+        _ = try await Task.detached(priority: .userInitiated) {
+          try eng.exportPhoto(url: item.url, params: item.params, to: dest)
+        }.value
+        self.dragCache[item.id] = dest
+        self.presentSharePicker(for: dest)
+      } catch {
+        self.showToast("Share export failed: \(error.localizedDescription)")
+      }
+      self.isExporting = false
+    }
+  }
+
+  private func presentSharePicker(for url: URL) {
+    let picker = NSSharingServicePicker(items: [url])
+    if let window = NSApp.keyWindow, let view = window.contentView {
+      picker.show(relativeTo: NSRect(x: view.bounds.midX, y: view.bounds.maxY - 48, width: 1, height: 1), of: view, preferredEdge: .minY)
+    }
+  }
+
+  /// Non-blocking drag URL lookup so `.onDrag` never stalls the main thread.
+  public func cachedDragURL(for item: PhotoItem) -> URL {
+    if let cached = dragCache[item.id], FileManager.default.fileExists(atPath: cached.path) {
+      return cached
+    }
+    return item.url
+  }
+
+  public func prepareDragExportForSelected() {
+    guard let item = selectedItem else { return }
+    if let cached = dragCache[item.id], FileManager.default.fileExists(atPath: cached.path) {
+      return
+    }
+    prewarmTask?.cancel()
+    let eng = engine
+    let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("SocialDarkroomShare")
+    let outName = "\(item.url.deletingPathExtension().lastPathComponent)_\(item.params.platform.rawValue).jpg"
+    let dest = tmpDir.appendingPathComponent(outName)
+    prewarmTask = Task.detached(priority: .utility) {
+      if (try? eng.exportPhoto(url: item.url, params: item.params, to: dest)) != nil {
+        await MainActor.run {
+          self.dragCache[item.id] = dest
+        }
+      }
     }
   }
 

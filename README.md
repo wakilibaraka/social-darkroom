@@ -44,17 +44,22 @@ Build and install into `/Applications/Social Darkroom.app` (requires Xcode with 
 open "social-darkroom://open?folder=/path/to/photos&recipe=/path/to/recipe.json"
 ```
 
-| Shortcut | Action |
+| Input | Action |
 | :--- | :--- |
-| `←` / `→` | Step previous / next photo |
-| `Space` (hold) | View original ungraded frame |
-| `\` | Toggle Before / After split divider |
-| `G` | Toggle safe-zone guide |
-| `P` / `X` / `U` | Pick / Reject / Clear flag |
-| `1`–`4` | Toggle Carousel 1–4 bucket |
-| `⌘⌥C` / `⌘⌥V` | Copy / Paste grade (add `⇧` to paste to all Picks) |
-| `⌘⇧B` | Bake current color/tone grade to a 33-pt `.cube` LUT |
-| `⌘E` / `⌘⇧E` | Export current / Export all Picks batch |
+| `←` / `→` (`↑` / `↓` Grid) | Step previous / next photo, carousel slide, or grid row |
+| `Return` | Open selected Grid / Carousel item in Darkroom |
+| `Space` (hold) / Eye button | View original ungraded frame (keyboard, mouse, or touch) |
+| `\` / `G` / `C` | Toggle Before/After split / Safe zone / Reframe crop mode |
+| `Z` / `⌘+` / `⌘-` / `⌘0` | Toggle 200% loupe / Zoom in & out / Zoom to fit |
+| `[` / `]` | Cycle previous / next film look |
+| `⌘1` / `⌘2` / `⌘3` | Switch Darkroom / IG 3:4 Grid / Carousel Simulator |
+| `P` / `X` / `U` & `1`–`4` | Pick / Reject / Clear flag & toggle Carousel 1–4 bucket |
+| `⌘Z` / `⌘⇧Z` | Undo / Redo grade (grouped per slider drag or reframe) |
+| `⌘⌥C` / `⌘⌥V` / `⌘⇧R` | Copy / Paste grade (add `⇧` for all Picks) / Reset grade |
+| `⌘⇧B` / `⌘E` / `⌘⇧E` / `⌘/` | Bake 33-pt `.cube` / Export current / Batch Picks / Guide |
+| Pinch / Double-click or tap | Smooth zoom (100%–400%) / Toggle 200% loupe or open Grid tile |
+| Two-finger swipe / Drag | Flick prev/next photo or slide, pan zoomed photo, or drag crop in Reframe mode |
+| Right-click / Drag pill | Context menu anywhere / non-blocking drag-out from HUD `Drag` pill |
 
 ### Optional: Enhanced 16-bit RAW Decoding (CLI)
 - **Via Homebrew**: `brew install --cask darktable` (enables `darktable-cli`, automatically detected).
