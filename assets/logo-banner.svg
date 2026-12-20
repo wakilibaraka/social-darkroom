@@ -1,0 +1,121 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 300" width="1200" height="300" role="img" aria-label="Social Darkroom — Native macOS Metal Darkroom, Open-Source Film LUTs, and Cross-Agent AI Skill">
+  <defs>
+    <linearGradient id="bn-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#171C26"/>
+      <stop offset="55%" stop-color="#11151D"/>
+      <stop offset="100%" stop-color="#0B0E14"/>
+    </linearGradient>
+    <radialGradient id="bn-glow-amber" cx="14%" cy="50%" r="36%">
+      <stop offset="0%" stop-color="#F2B84B" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#F2B84B" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="bn-glow-rgb" cx="88%" cy="28%" r="34%">
+      <stop offset="0%" stop-color="#58A6FF" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#58A6FF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="bn-tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#283042"/>
+      <stop offset="100%" stop-color="#0E1117"/>
+    </linearGradient>
+    <linearGradient id="bn-amber" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FFD676"/>
+      <stop offset="100%" stop-color="#DA802A"/>
+    </linearGradient>
+    <radialGradient id="bn-r" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#FF6B5E" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#FF6B5E" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="bn-g" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#52DB92" stop-opacity="0.90"/>
+      <stop offset="100%" stop-color="#52DB92" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="bn-b" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#58A6FF" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#58A6FF" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="bn-iris">
+      <circle cx="150" cy="150" r="29"/>
+    </clipPath>
+    <clipPath id="bn-ap">
+      <circle cx="150" cy="150" r="48"/>
+    </clipPath>
+    <clipPath id="bn-card">
+      <rect x="0" y="0" width="1200" height="300" rx="22" ry="22"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#bn-card)">
+    <!-- Background -->
+    <rect width="1200" height="300" fill="url(#bn-bg)"/>
+    <rect width="1200" height="300" fill="url(#bn-glow-amber)"/>
+    <rect width="1200" height="300" fill="url(#bn-glow-rgb)"/>
+
+    <!-- Subtle viewfinder grid lines on right edge -->
+    <g stroke="#FFFFFF" stroke-opacity="0.04" stroke-width="1">
+      <line x1="900" y1="0" x2="900" y2="300"/>
+      <line x1="1040" y1="0" x2="1040" y2="300"/>
+      <line x1="780" y1="100" x2="1200" y2="100"/>
+      <line x1="780" y1="200" x2="1200" y2="200"/>
+    </g>
+
+    <!-- Corner viewfinder ticks -->
+    <g fill="none" stroke="#F2B84B" stroke-opacity="0.34" stroke-width="2" stroke-linecap="round">
+      <path d="M1142 36 H1164 V58"/>
+      <path d="M1164 242 V264 H1142"/>
+    </g>
+
+    <!-- Emblem Mark -->
+    <rect x="70" y="70" width="160" height="160" rx="36" ry="36" fill="url(#bn-tile)" stroke="#626D84" stroke-opacity="0.5" stroke-width="1.5"/>
+    <g fill="none" stroke="#F2B84B" stroke-opacity="0.48" stroke-width="2" stroke-linecap="round">
+      <path d="M96 104 V93 H107"/>
+      <path d="M193 93 H204 V104"/>
+      <path d="M96 196 V207 H107"/>
+      <path d="M193 207 H204 V196"/>
+    </g>
+    <circle cx="150" cy="150" r="60" fill="#12151C" stroke="#444C5E" stroke-width="2"/>
+    <circle cx="150" cy="150" r="53" fill="none" stroke="url(#bn-amber)" stroke-width="5"/>
+    <g clip-path="url(#bn-ap)">
+      <circle cx="150" cy="150" r="48" fill="#232936"/>
+      <g stroke="#6C768A" stroke-opacity="0.72" stroke-width="0.9">
+        <path d="M150 102 L191 126 L167 143 L150 121 Z" fill="#2E3544"/>
+        <path d="M191 126 L191 174 L167 166 L167 143 Z" fill="#262C39"/>
+        <path d="M191 174 L150 198 L150 179 L167 166 Z" fill="#2A313F"/>
+        <path d="M150 198 L109 174 L133 157 L150 179 Z" fill="#232935"/>
+        <path d="M109 174 L109 126 L133 134 L133 157 Z" fill="#2C3341"/>
+        <path d="M109 126 L150 102 L150 121 L133 134 Z" fill="#252B37"/>
+      </g>
+    </g>
+    <g clip-path="url(#bn-iris)">
+      <circle cx="150" cy="150" r="29" fill="#0E1016"/>
+      <circle cx="150" cy="140" r="18" fill="url(#bn-r)"/>
+      <circle cx="141" cy="156" r="18" fill="url(#bn-g)"/>
+      <circle cx="159" cy="156" r="18" fill="url(#bn-b)"/>
+      <ellipse cx="141" cy="137" rx="10" ry="6" fill="#FFFFFF" fill-opacity="0.16"/>
+    </g>
+    <circle cx="150" cy="150" r="29" fill="none" stroke="#F2C05C" stroke-opacity="0.72" stroke-width="1.3"/>
+    <circle cx="150" cy="150" r="7.5" fill="#12151C" stroke="#F5C25C" stroke-width="2"/>
+    <circle cx="150" cy="150" r="2.5" fill="#F8CC70"/>
+
+    <!-- Wordmark & Tagline -->
+    <text x="272" y="128" fill="#F5F7FA" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="60" font-weight="700" letter-spacing="-1.5">Social Darkroom</text>
+    <text x="275" y="168" fill="#A6B1C4" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="19.5" font-weight="400">Native macOS Metal Darkroom  •  Open-Source Film LUTs  •  Cross-Agent AI Skill</text>
+
+    <!-- Capability Pills -->
+    <g font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="600">
+      <rect x="275" y="200" width="154" height="34" rx="17" fill="#F2B84B" fill-opacity="0.14" stroke="#F2B84B" stroke-opacity="0.48"/>
+      <text x="352" y="222" text-anchor="middle" fill="#F6C96E">Brightroom Metal</text>
+
+      <rect x="443" y="200" width="106" height="34" rx="17" fill="#58A6FF" fill-opacity="0.13" stroke="#58A6FF" stroke-opacity="0.44"/>
+      <text x="496" y="222" text-anchor="middle" fill="#8CC2FF">sRGB ICC</text>
+
+      <rect x="563" y="200" width="124" height="34" rx="17" fill="#52DB92" fill-opacity="0.12" stroke="#52DB92" stroke-opacity="0.42"/>
+      <text x="625" y="222" text-anchor="middle" fill="#7CE8AE">33-pt .cube</text>
+
+      <rect x="701" y="200" width="132" height="34" rx="17" fill="#FFFFFF" fill-opacity="0.07" stroke="#FFFFFF" stroke-opacity="0.22"/>
+      <text x="767" y="222" text-anchor="middle" fill="#D2DAE6">IG / FB / WA</text>
+    </g>
+
+    <!-- Outer Border -->
+    <rect x="0.75" y="0.75" width="1198.5" height="298.5" rx="21.5" ry="21.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="1.5"/>
+  </g>
+</svg>

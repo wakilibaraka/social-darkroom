@@ -1,6 +1,11 @@
-# Bundled Open-Source LUT Licenses & Attribution
+# Third-Party Engine & Open-Source LUT Licenses
 
-All `.cube` 3D LUT files in `resources/luts/` are open-source and remain under their respective upstream licenses. You can also copy them directly onto a camera SD card (e.g., Lumix S5 II **Real-Time LUT**) for in-camera shooting.
+This document attributes the third-party imaging engine and open-source `.cube` 3D LUT files used by `social-darkroom`. All `.cube` files in `resources/luts/` can also be copied directly onto a camera SD card (e.g., Lumix S5 II **Real-Time LUT**) for in-camera shooting.
+
+## FluidGroup/Brightroom (MIT License)
+- Repository: https://github.com/FluidGroup/Brightroom
+- Used in: `macos/` (`Social Darkroom.app`, via SwiftPM `BrightroomParametric` `6.3.1+`)
+- Role: Core Image + Metal non-destructive image processing pipeline.
 
 ## YahiaAngelo/Film-Luts (MIT License)
 - Repository: https://github.com/YahiaAngelo/Film-Luts

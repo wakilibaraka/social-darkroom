@@ -49,60 +49,18 @@ for bundle in "$BIN_DIR"/*.bundle; do
   fi
 done
 
-# Generate crisp darkroom AppIcon.icns using Pillow + iconutil
+# Generate crisp darkroom AppIcon.icns from canonical generator script
 ICON_TMP="$(mktemp -d)"
 trap 'rm -rf "$ICON_TMP"' EXIT
 ICONSET="$ICON_TMP/AppIcon.iconset"
 mkdir -p "$ICONSET"
 
 if python3 -c "import PIL" 2>/dev/null; then
-  python3 - "$ICONSET" <<'EOF'
-import math, os, sys
-from PIL import Image, ImageDraw
-
-iconset = sys.argv[1]
-size = 1024
-img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-draw = ImageDraw.Draw(img)
-
-# Rounded squircle darkroom tile
-pad = 72
-draw.rounded_rectangle([pad, pad, size - pad, size - pad], radius=210, fill=(19, 21, 26, 255), outline=(56, 62, 74, 255), width=8)
-
-# Subtle radial amber ring + aperture blades
-cx, cy = size // 2, size // 2
-for r, col, w in [
-    (315, (42, 46, 56, 255), 14),
-    (260, (242, 184, 75, 255), 16),
-]:
-    draw.ellipse([cx - r, cy - r, cx + r, cy + r], outline=col, width=w)
-
-# Color-cube trio dots representing RGB LUTs
-dots = [
-    (cx, cy - 115, 76, (238, 92, 82, 235)),
-    (cx - 102, cy + 68, 76, (88, 208, 134, 235)),
-    (cx + 102, cy + 68, 76, (88, 158, 245, 235)),
-]
-overlay = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-od = ImageDraw.Draw(overlay)
-for dx, dy, dr, col in dots:
-    od.ellipse([dx - dr, dy - dr, dx + dr, dy + dr], fill=col)
-img = Image.alpha_composite(img, overlay)
-
-# Center aperture diamond/hex highlight
-d2 = ImageDraw.Draw(img)
-d2.ellipse([cx - 38, cy - 38, cx + 38, cy + 38], fill=(19, 21, 26, 255), outline=(242, 184, 75, 255), width=10)
-
-for px, name in [
-    (16, "icon_16x16.png"), (32, "icon_16x16@2x.png"),
-    (32, "icon_32x32.png"), (64, "icon_32x32@2x.png"),
-    (128, "icon_128x128.png"), (256, "icon_128x128@2x.png"),
-    (256, "icon_256x256.png"), (512, "icon_256x256@2x.png"),
-    (512, "icon_512x512.png"), (1024, "icon_512x512@2x.png"),
-]:
-    img.resize((px, px), Image.Resampling.LANCZOS).save(os.path.join(iconset, name), "PNG")
-EOF
+  echo "Generating AppIcon.icns via generate_icon.py ..."
+  python3 "$MACOS_DIR/scripts/generate_icon.py" --iconset "$ICONSET"
   iconutil -c icns "$ICONSET" -o "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
+else
+  echo "WARNING: Python Pillow not found; building without AppIcon.icns" >&2
 fi
 
 cat > "$APP_BUNDLE/Contents/Info.plist" <<'PLIST'
@@ -127,13 +85,62 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<'PLIST'
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>1.0.0</string>
+  <string>1.1.0</string>
   <key>CFBundleVersion</key>
   <string>1</string>
+  <key>LSApplicationCategoryType</key>
+  <string>public.app-category.photography</string>
   <key>LSMinimumSystemVersion</key>
   <string>15.0</string>
   <key>NSHighResolutionCapable</key>
   <true/>
+  <key>NSHumanReadableCopyright</key>
+  <string>Copyright © 2026 Baraka Wakili. MIT License.</string>
+  <key>NSSupportsAutomaticGraphicsSwitching</key>
+  <true/>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key>
+      <string>Photo Folder</string>
+      <key>CFBundleTypeRole</key>
+      <string>Viewer</string>
+      <key>LSHandlerRank</key>
+      <string>Alternate</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>public.folder</string>
+      </array>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key>
+      <string>Photograph</string>
+      <key>CFBundleTypeRole</key>
+      <string>Editor</string>
+      <key>LSHandlerRank</key>
+      <string>Alternate</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>public.image</string>
+        <string>public.jpeg</string>
+        <string>public.png</string>
+        <string>public.heic</string>
+        <string>public.camera-raw-image</string>
+      </array>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key>
+      <string>Social Darkroom Recipe</string>
+      <key>CFBundleTypeRole</key>
+      <string>Editor</string>
+      <key>LSHandlerRank</key>
+      <string>Alternate</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>public.json</string>
+      </array>
+    </dict>
+  </array>
   <key>CFBundleURLTypes</key>
   <array>
     <dict>

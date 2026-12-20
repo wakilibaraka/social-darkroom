@@ -6,6 +6,7 @@ __pycache__/
 venv/
 
 # Swift / macOS build artifacts
+.swiftpm/
 macos/.build/
 macos/build/
 *.app/
@@ -37,6 +38,7 @@ manifest.csv
 *.JPEG
 *.png
 *.PNG
+!assets/*.png
 *.webp
 *.WEBP
 *.tif

@@ -4,9 +4,9 @@ description: >-
   Ingest and organize camera SD-card photos and videos into dual-view Time + Person/Group
   folders (using zero-space APFS clones on macOS), and curate, color-grade with open-source
   film LUTs, visually review, and export photos for Instagram, Facebook, WhatsApp/Telegram HD,
-  X, and Threads. Includes a lightweight local web darkroom UI for before/after sliders and live
-  tweaks. Use whenever the user asks to copy, sort, categorize, edit, color-grade, or make photos
-  ready for social media or sharing.
+  X, and Threads. Includes a native macOS Metal darkroom app (with web fallback UI) for before/after
+  sliders, IG simulators, and live tweaks. Use whenever the user asks to copy, sort, categorize,
+  edit, color-grade, or make photos ready for social media or sharing.
 ---
 
 # social-darkroom
@@ -14,7 +14,7 @@ description: >-
 A modular, cross-agent photography workflow covering:
 1. **Mode 1 — Ingest & Organize**: Camera SD card or folder → time-block folders + person/group folders (`cp -c` APFS clones on macOS) + `_Outtakes/` + `manifest.csv` + `INDEX.md` + `People_and_Groups_Key.jpg`.
 2. **Mode 2 — Curate, Grade & Social Export**: Apply clean editorial adjustments, open-source `.cube` film LUTs, or moody cinematic grades, export to exact platform specs (sRGB ICC), and verify via visual QA sheets and `Before_After_Showcase.jpg`.
-3. **Mode 3 — Local Web Darkroom UI**: Interactive `localhost` studio with draggable before/after split slider, live LUT/tone/crop controls, safe-zone overlay, and JSON recipe export.
+3. **Mode 3 — Interactive Darkroom (Native macOS App + Web Fallback)**: Native Metal/Brightroom `Social Darkroom.app` on macOS (with IG 3:4 Grid & Carousel simulators, templates, Auto Enhance, 33-pt `.cube` baker, and `social-darkroom://` handoff), plus a cross-platform `localhost` web studio fallback.
 
 ## Prerequisites Check
 

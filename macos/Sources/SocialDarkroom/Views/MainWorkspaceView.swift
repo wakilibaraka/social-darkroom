@@ -166,7 +166,8 @@ private struct ShortcutsGuideView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
-      HStack {
+      HStack(spacing: 12) {
+        BrandLogoView(size: 36)
         VStack(alignment: .leading, spacing: 2) {
           Text("Keyboard, Mouse & Touch Guide")
             .font(.title3.weight(.semibold))

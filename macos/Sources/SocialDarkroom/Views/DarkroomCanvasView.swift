@@ -514,16 +514,19 @@ public struct EmptyStateDropView: View {
   @State private var isTargeted = false
 
   public var body: some View {
-    VStack(spacing: 16) {
-      Image(systemName: "camera.aperture")
-        .font(.system(size: 48, weight: .light))
-        .foregroundStyle(Color.accentColor)
+    VStack(spacing: 14) {
+      BrandLogoView(size: 80)
 
-      Text("Social Darkroom")
-        .font(.title.weight(.semibold))
-      Text("Drop a folder of photos or an AI-generated recipe.json to begin.")
-        .font(.subheadline)
-        .foregroundStyle(.secondary)
+      VStack(spacing: 4) {
+        Text("Social Darkroom")
+          .font(.title.weight(.semibold))
+        Text("Drop a folder of photos or an AI-generated recipe.json to begin.")
+          .font(.subheadline)
+          .foregroundStyle(.secondary)
+        Text("Metal GPU  •  sRGB ICC  •  33-pt .cube LUT Baker")
+          .font(.caption)
+          .foregroundStyle(.tertiary)
+      }
 
       HStack(spacing: 12) {
         Button {

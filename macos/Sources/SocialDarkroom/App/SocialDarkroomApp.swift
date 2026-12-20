@@ -239,6 +239,18 @@ final class AppInputMonitor {
   }
 }
 
+private struct AppAboutCommands: Commands {
+  @Environment(\.openWindow) private var openWindow
+
+  var body: some Commands {
+    CommandGroup(replacing: .appInfo) {
+      Button("About Social Darkroom") {
+        openWindow(id: "about")
+      }
+    }
+  }
+}
+
 @main
 struct SocialDarkroomApp: App {
   @State private var store = DarkroomStore()
@@ -273,7 +285,11 @@ struct SocialDarkroomApp: App {
           store.handleIncomingURL(url)
         }
     }
+    .defaultSize(width: 1320, height: 840)
+    .handlesExternalEvents(matching: Set(["*"]))
     .commands {
+      AppAboutCommands()
+
       CommandGroup(replacing: .newItem) {
         Button("Open Folder…") { store.openFolderPanel() }
           .keyboardShortcut("o", modifiers: .command)
@@ -399,6 +415,13 @@ struct SocialDarkroomApp: App {
           .keyboardShortcut("b", modifiers: [.command, .shift])
       }
     }
+
+    Window("About Social Darkroom", id: "about") {
+      AboutSocialDarkroomView()
+        .preferredColorScheme(.dark)
+    }
+    .windowResizability(.contentSize)
+    .windowStyle(.titleBar)
   }
 
   private static func runSelfTest(inputURL: URL, outDir: URL) {

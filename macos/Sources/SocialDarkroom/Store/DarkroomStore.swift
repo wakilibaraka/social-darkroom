@@ -187,11 +187,12 @@ public final class DarkroomStore {
     }
   }
 
-  public func loadFolder(_ url: URL) {
+  public func loadFolder(_ url: URL, selecting fileURL: URL? = nil) {
     folderScanTask?.cancel()
     thumbnailTask?.cancel()
     isLoadingFolder = true
     let rootURL = url.standardizedFileURL
+    let targetFilePath = fileURL?.standardizedFileURL.path
 
     folderScanTask = Task {
       let loaded = await Task.detached(priority: .userInitiated) { () -> [PhotoItem] in
@@ -220,7 +221,10 @@ public final class DarkroomStore {
       }
       self.recordRecentFolder(rootURL)
       self.selectedID = nil
-      self.select(loaded[0].id)
+      let initialItem = targetFilePath.flatMap { path in
+        loaded.first { $0.url.standardizedFileURL.path == path }
+      } ?? loaded[0]
+      self.select(initialItem.id)
       self.preloadThumbnails()
       let folderHint = self.availableSubfolders.count > 1 ? " across \(self.availableSubfolders.count) folders" : ""
       self.showToast("Loaded \(loaded.count) photo\(loaded.count == 1 ? "" : "s")\(folderHint)")
@@ -328,6 +332,17 @@ public final class DarkroomStore {
   }
 
   public func handleIncomingURL(_ url: URL) {
+    if url.isFileURL {
+      var isDir: ObjCBool = false
+      if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue {
+        loadFolder(url)
+      } else if url.pathExtension.lowercased() == "json" {
+        loadRecipe(url)
+      } else if DarkroomEngine.supportedExtensions.contains(url.pathExtension.lowercased()) {
+        loadFolder(url.deletingLastPathComponent(), selecting: url)
+      }
+      return
+    }
     guard let target = RecipeBridge.parseURL(url) else { return }
     if let recipe = target.recipe, FileManager.default.fileExists(atPath: recipe.path) {
       loadRecipe(recipe)
