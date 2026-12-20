@@ -23,6 +23,8 @@ public enum RecipeBridge {
     public var lut: String?
     public var crop_x: Double?
     public var crop_y: Double?
+    public var rotation: Int?
+    public var straighten: Double?
     public var flag: String?
     public var carousel: Int?
     public var overrides: Overrides?
@@ -61,6 +63,8 @@ public enum RecipeBridge {
       params.border = BorderMode(rawValue: item.border ?? "") ?? defBorder
       params.cropX = item.crop_x ?? 0.5
       params.cropY = item.crop_y ?? 0.3
+      params.rotationQuarterTurns = ((item.rotation ?? 0) % 4 + 4) % 4
+      params.straightenDegrees = item.straighten ?? 0.0
       params.customLUTPath = item.lut
 
       if let ov = item.overrides {
@@ -104,6 +108,8 @@ public enum RecipeBridge {
         lut: item.params.customLUTPath,
         crop_x: item.params.cropX,
         crop_y: item.params.cropY,
+        rotation: item.params.rotationQuarterTurns == 0 ? nil : item.params.rotationQuarterTurns,
+        straighten: abs(item.params.straightenDegrees) < 0.05 ? nil : item.params.straightenDegrees,
         flag: item.flag == .none ? nil : item.flag.rawValue,
         carousel: item.carousel,
         overrides: Overrides(

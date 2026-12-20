@@ -3,6 +3,7 @@ import SwiftUI
 
 public struct FilmstripSidebarView: View {
   @Bindable var store: DarkroomStore
+  @FocusState private var isSearchFocused: Bool
 
   public init(store: DarkroomStore) {
     self.store = store
@@ -10,6 +11,50 @@ public struct FilmstripSidebarView: View {
 
   public var body: some View {
     VStack(spacing: 0) {
+      // Search & Subfolder filter (for large ~/Pictures libraries)
+      VStack(spacing: 6) {
+        HStack(spacing: 6) {
+          Image(systemName: "magnifyingglass")
+            .font(.system(size: 11.5))
+            .foregroundStyle(.secondary)
+          TextField("Search photos…", text: $store.searchQuery)
+            .textFieldStyle(.plain)
+            .font(.system(size: 11.5))
+            .focused($isSearchFocused)
+          if !store.searchQuery.isEmpty {
+            Button {
+              store.searchQuery = ""
+            } label: {
+              Image(systemName: "xmark.circle.fill")
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help("Clear search")
+          }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(Color.secondary.opacity(0.14), in: RoundedRectangle(cornerRadius: 7))
+
+        if store.availableSubfolders.count > 1 {
+          Picker("Folder", selection: $store.selectedSubfolder) {
+            Text("All Folders (\(store.items.count))").tag("All")
+            ForEach(store.availableSubfolders, id: \.self) { folder in
+              Text("\(folder) (\(store.subfolderCount(folder)))").tag(folder)
+            }
+          }
+          .labelsHidden()
+          .controlSize(.small)
+        }
+      }
+      .padding(.horizontal, 10)
+      .padding(.top, 8)
+      .padding(.bottom, 4)
+      .onChange(of: store.focusSearchTrigger) { _, _ in
+        isSearchFocused = true
+      }
+
       // Always-visible 2-row filter bar (no clipped horizontal overflow)
       VStack(spacing: 5) {
         HStack(spacing: 5) {
@@ -49,7 +94,15 @@ public struct FilmstripSidebarView: View {
 
       Divider()
 
-      if store.filteredItems.isEmpty {
+      if store.isLoadingFolder {
+        VStack(spacing: 10) {
+          ProgressView()
+          Text("Scanning photos…")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+      } else if store.filteredItems.isEmpty {
         ContentUnavailableView(
           "No Photos",
           systemImage: "photo.on.rectangle",

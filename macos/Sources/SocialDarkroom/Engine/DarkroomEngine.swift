@@ -276,8 +276,13 @@ public final class DarkroomEngine: @unchecked Sendable {
 
   public func renderPreview(url: URL, params: GradeParameters, maxDimension: CGFloat = 1100) throws -> (after: CGImage, before: CGImage, histogram: HistogramData, outputSize: CGSize) {
     let source = try loadCIImage(from: url)
+    let rotated = applyGeometryRotation(
+      to: source,
+      quarterTurns: params.rotationQuarterTurns,
+      straightenDegrees: params.straightenDegrees
+    )
     let layout = computeLayout(
-      sourceSize: source.extent.size,
+      sourceSize: rotated.extent.size,
       platform: params.platform,
       border: params.border,
       cropX: params.cropX,
@@ -285,7 +290,7 @@ public final class DarkroomEngine: @unchecked Sendable {
       maxDimension: maxDimension
     )
     let fullLayout = computeLayout(
-      sourceSize: source.extent.size,
+      sourceSize: rotated.extent.size,
       platform: params.platform,
       border: params.border,
       cropX: params.cropX,
@@ -293,7 +298,7 @@ public final class DarkroomEngine: @unchecked Sendable {
       maxDimension: nil
     )
 
-    let cropped = source.cropped(to: layout.cropRect)
+    let cropped = rotated.cropped(to: layout.cropRect)
     let zeroCropped = cropped.transformed(by: CGAffineTransform(translationX: -cropped.extent.origin.x, y: -cropped.extent.origin.y))
     let feature = buildEffects(params: params, includeSpatial: true)
     let gradedCI = try renderer.makeImage(from: zeroCropped, feature: feature)
@@ -375,12 +380,181 @@ public final class DarkroomEngine: @unchecked Sendable {
     )
   }
 
+  // MARK: - Rotation, Straighten, EXIF & Auto Enhance
+
+  public func applyGeometryRotation(to ciImage: CIImage, quarterTurns: Int, straightenDegrees: Double) -> CIImage {
+    var img = ciImage.transformed(by: CGAffineTransform(translationX: -ciImage.extent.origin.x, y: -ciImage.extent.origin.y))
+    let turns = ((quarterTurns % 4) + 4) % 4
+    switch turns {
+    case 1:
+      // 90° clockwise in CoreImage bottom-up coords == -90° math rotation
+      img = img.oriented(.right)
+    case 2:
+      img = img.oriented(.down)
+    case 3:
+      img = img.oriented(.left)
+    default:
+      break
+    }
+    img = img.transformed(by: CGAffineTransform(translationX: -img.extent.origin.x, y: -img.extent.origin.y))
+
+    let angleDeg = min(max(straightenDegrees, -15.0), 15.0)
+    if abs(angleDeg) > 0.05 {
+      let w = img.extent.width
+      let h = img.extent.height
+      let rad = CGFloat(-angleDeg * .pi / 180.0)
+      let absRad = abs(rad)
+      let cx = w * 0.5
+      let cy = h * 0.5
+
+      let rotateTransform = CGAffineTransform(translationX: cx, y: cy)
+        .rotated(by: rad)
+        .translatedBy(x: -cx, y: -cy)
+      let rotated = img.transformed(by: rotateTransform)
+
+      // Largest inscribed rectangle of identical aspect ratio so zero black wedges appear.
+      let aspect = max(w / max(h, 1), h / max(w, 1))
+      let denom = max(1.0, cos(absRad) + sin(absRad) * aspect)
+      let safeScale = 1.0 / denom
+      let cropW = max(1, (w * safeScale).rounded(.down))
+      let cropH = max(1, (h * safeScale).rounded(.down))
+      let cropRect = CGRect(
+        x: cx - cropW * 0.5,
+        y: cy - cropH * 0.5,
+        width: cropW,
+        height: cropH
+      )
+      img = rotated.cropped(to: cropRect)
+      img = img.transformed(by: CGAffineTransform(translationX: -img.extent.origin.x, y: -img.extent.origin.y))
+    }
+
+    return img
+  }
+
+  public func readEXIF(from url: URL) -> PhotoEXIF {
+    guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+          let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any] else {
+      return PhotoEXIF()
+    }
+    let tiff = props[kCGImagePropertyTIFFDictionary] as? [CFString: Any]
+    let exif = props[kCGImagePropertyExifDictionary] as? [CFString: Any]
+
+    let rawModel = (tiff?[kCGImagePropertyTIFFModel] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let focal: String? = (exif?[kCGImagePropertyExifFocalLength] as? Double).map {
+      $0 == $0.rounded() ? String(format: "%.0fmm", $0) : String(format: "%.1fmm", $0)
+    }
+    let aperture: String? = (exif?[kCGImagePropertyExifFNumber] as? Double).map {
+      String(format: "f/%.1f", $0)
+    }
+    let shutter: String? = (exif?[kCGImagePropertyExifExposureTime] as? Double).flatMap { t in
+      guard t > 0 else { return nil }
+      if t >= 0.5 {
+        return String(format: "%.1fs", t)
+      }
+      return "1/\(Int((1.0 / t).rounded()))s"
+    }
+    let iso: String? = ((exif?[kCGImagePropertyExifISOSpeedRatings] as? [NSNumber])?.first?.intValue).map {
+      "ISO \($0)"
+    }
+    var dims: String? = nil
+    if let pw = props[kCGImagePropertyPixelWidth] as? Int,
+       let ph = props[kCGImagePropertyPixelHeight] as? Int {
+      dims = "\(pw)×\(ph)"
+    }
+    return PhotoEXIF(camera: rawModel, focalLength: focal, aperture: aperture, shutter: shutter, iso: iso, dimensions: dims)
+  }
+
+  public func computeAutoEnhance(url: URL, base: GradeParameters) throws -> GradeParameters {
+    let source = try loadCIImage(from: url)
+    let rotated = applyGeometryRotation(to: source, quarterTurns: base.rotationQuarterTurns, straightenDegrees: base.straightenDegrees)
+    let extent = rotated.extent
+    guard extent.width > 1, extent.height > 1 else { return base }
+
+    let scale = min(1.0, 256.0 / max(extent.width, extent.height))
+    let w = max(1, Int((extent.width * scale).rounded()))
+    let h = max(1, Int((extent.height * scale).rounded()))
+    let scaled = rotated
+      .transformed(by: CGAffineTransform(translationX: -extent.origin.x, y: -extent.origin.y))
+      .transformed(by: CGAffineTransform(scaleX: CGFloat(w) / extent.width, y: CGFloat(h) / extent.height))
+
+    var bytes = [UInt8](repeating: 0, count: w * h * 4)
+    ciContext.render(
+      scaled,
+      toBitmap: &bytes,
+      rowBytes: w * 4,
+      bounds: CGRect(x: 0, y: 0, width: w, height: h),
+      format: .RGBA8,
+      colorSpace: srgbColorSpace
+    )
+
+    var lumaHist = [Int](repeating: 0, count: 256)
+    var sumR: Double = 0
+    var sumG: Double = 0
+    var sumB: Double = 0
+    let count = w * h
+
+    for i in 0..<count {
+      let baseIdx = i * 4
+      let r = Double(bytes[baseIdx]) / 255.0
+      let g = Double(bytes[baseIdx + 1]) / 255.0
+      let b = Double(bytes[baseIdx + 2]) / 255.0
+      sumR += r; sumG += g; sumB += b
+      let l = min(255, max(0, Int((0.2126 * r + 0.7152 * g + 0.0722 * b) * 255.0)))
+      lumaHist[l] += 1
+    }
+
+    func percentile(_ p: Double) -> Double {
+      let target = Int(Double(count) * p)
+      var running = 0
+      for i in 0..<256 {
+        running += lumaHist[i]
+        if running >= target { return Double(i) / 255.0 }
+      }
+      return 1.0
+    }
+
+    let p02 = percentile(0.02)
+    let p50 = percentile(0.50)
+    let p98 = percentile(0.98)
+
+    var out = base
+    // Exposure nudge toward balanced ~0.48 median (subtle, clamped)
+    let evDelta = (0.48 - p50) * 1.6
+    out.exposureEV = min(max((evDelta * 20).rounded() / 20, -0.65), 0.75)
+
+    // Highlight recovery & shadow lift
+    out.highlights = p98 > 0.92 ? min(45, ((p98 - 0.88) * 320).rounded()) : 10
+    out.shadows = (p02 < 0.07 && p50 < 0.50) ? min(40, ((0.50 - p50) * 110).rounded()) : 8
+
+    // Gentle contrast boost if midtone dynamic range is narrow
+    let dr = p98 - p02
+    out.contrast = dr < 0.78 ? min(0.18, ((0.85 - dr) * 0.45 * 100).rounded() / 100) : 0.06
+
+    // Mild gray-world temperature balancing
+    let meanR = sumR / Double(count)
+    let meanB = sumB / Double(count)
+    if meanR > 0.05 && meanB > 0.05 {
+      let ratio = meanB / meanR
+      let tempShift = (ratio - 1.0) * 520.0
+      out.temperature = min(max((tempShift / 10).rounded() * 10, -280), 280)
+    }
+
+    out.vibrance = 14
+    out.clarity = 8
+    return out
+  }
+
   // MARK: - Full-Resolution sRGB Social Export
 
-  public func exportPhoto(url: URL, params: GradeParameters, to destinationURL: URL) throws -> (width: Int, height: Int, bytes: Int) {
+  public func exportJPEGData(url: URL, params: GradeParameters) throws -> (data: Data, width: Int, height: Int) {
     let source = try loadCIImage(from: url, useCache: false)
+    let rotated = applyGeometryRotation(
+      to: source,
+      quarterTurns: params.rotationQuarterTurns,
+      straightenDegrees: params.straightenDegrees
+    )
     let layout = computeLayout(
-      sourceSize: source.extent.size,
+      sourceSize: rotated.extent.size,
       platform: params.platform,
       border: params.border,
       cropX: params.cropX,
@@ -388,7 +562,7 @@ public final class DarkroomEngine: @unchecked Sendable {
       maxDimension: nil
     )
 
-    let cropped = source.cropped(to: layout.cropRect)
+    let cropped = rotated.cropped(to: layout.cropRect)
     let zeroCropped = cropped.transformed(by: CGAffineTransform(translationX: -cropped.extent.origin.x, y: -cropped.extent.origin.y))
     let feature = buildEffects(params: params, includeSpatial: true)
     let gradedCI = try renderer.makeImage(from: zeroCropped, feature: feature)
@@ -401,8 +575,6 @@ public final class DarkroomEngine: @unchecked Sendable {
       throw DarkroomEngineError.exportFailed("Could not materialize CGImage for \(url.lastPathComponent)")
     }
     let outputCI = CIImage(cgImage: cgImage)
-
-    try FileManager.default.createDirectory(at: destinationURL.deletingLastPathComponent(), withIntermediateDirectories: true)
 
     var quality = params.platform.defaultQuality
     var encoded: Data
@@ -421,8 +593,14 @@ public final class DarkroomEngine: @unchecked Sendable {
       break
     }
 
-    try encoded.write(to: destinationURL, options: .atomic)
-    return (cgImage.width, cgImage.height, encoded.count)
+    return (encoded, cgImage.width, cgImage.height)
+  }
+
+  public func exportPhoto(url: URL, params: GradeParameters, to destinationURL: URL) throws -> (width: Int, height: Int, bytes: Int) {
+    let result = try exportJPEGData(url: url, params: params)
+    try FileManager.default.createDirectory(at: destinationURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try result.data.write(to: destinationURL, options: .atomic)
+    return (result.width, result.height, result.data.count)
   }
 
   // MARK: - 33-Point .cube LUT Baker (Lumix S5 II Real-Time LUT compatible)

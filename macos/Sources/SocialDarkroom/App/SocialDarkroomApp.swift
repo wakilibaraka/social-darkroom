@@ -27,6 +27,7 @@ final class AppInputMonitor {
       guard let store else { return event }
       if event.window !== NSApp.keyWindow { return event }
       if NSApp.modalWindow != nil { return event }
+      if store.showSaveTemplateSheet { return event }
 
       if let responder = NSApp.keyWindow?.firstResponder {
         if responder is NSTextView || responder is NSTextField {
@@ -66,6 +67,27 @@ final class AppInputMonitor {
 
       let bare = event.modifierFlags.intersection([.command, .option, .control]).isEmpty
       guard bare else { return event }
+
+      // Bare single-letter shortcuts routed here so TextFields never lose keystrokes.
+      if let chars = event.charactersIgnoringModifiers?.lowercased(), chars.count == 1 {
+        switch chars {
+        case "p": store.setFlag(.pick); return nil
+        case "x": store.setFlag(.reject); return nil
+        case "u": store.setFlag(.none, advance: false); return nil
+        case "1": store.toggleCarousel(1); return nil
+        case "2": store.toggleCarousel(2); return nil
+        case "3": store.toggleCarousel(3); return nil
+        case "4": store.toggleCarousel(4); return nil
+        case "a": store.autoEnhanceSelected(); return nil
+        case "z": store.toggleLoupeZoom(); return nil
+        case "\\": store.showSplitCompare.toggle(); return nil
+        case "g": store.showSafeZone.toggle(); return nil
+        case "c": store.isReframeMode.toggle(); return nil
+        case "[": store.cycleLook(-1); return nil
+        case "]": store.cycleLook(1); return nil
+        default: break
+        }
+      }
 
       // Return key opens selected grid/carousel item in Darkroom.
       if event.keyCode == 36 || event.keyCode == 76 {
@@ -151,7 +173,8 @@ final class AppInputMonitor {
       guard event.hasPreciseScrollingDeltas,
             event.window === NSApp.keyWindow,
             NSApp.modalWindow == nil,
-            !store.showShortcutsSheet else {
+            !store.showShortcutsSheet,
+            !store.showSaveTemplateSheet else {
         return event
       }
 
@@ -159,7 +182,6 @@ final class AppInputMonitor {
       let canSwipeCarousel = (store.workspaceMode == .carousel)
       guard canSwipeDarkroom || canSwipeCarousel else { return event }
 
-      // Restrict swipe detection to the center workspace pane so sidebar/inspector scrolling stays unaffected.
       if let win = event.window, let content = win.contentView {
         let loc = content.convert(event.locationInWindow, from: nil)
         let leftEdge: CGFloat = 210
@@ -188,7 +210,6 @@ final class AppInputMonitor {
         let threshold: CGFloat = 45
         if abs(self.swipeAccumX) >= threshold {
           self.swipeConsumed = true
-          // Natural scrolling: finger moves left (negative delta) advances to next photo.
           let delta = self.swipeAccumX < 0 ? 1 : -1
           if store.workspaceMode == .carousel {
             store.stepCarouselSlide(delta)
@@ -224,8 +245,6 @@ struct SocialDarkroomApp: App {
   @State private var inputMonitor = AppInputMonitor()
 
   init() {
-    // Headless programmatic self-test mode:
-    //   SocialDarkroom --self-test <input_photo> <output_dir>
     let args = CommandLine.arguments
     if let idx = args.firstIndex(of: "--self-test"), idx + 2 < args.count {
       let inputURL = URL(fileURLWithPath: args[idx + 1])
@@ -258,8 +277,19 @@ struct SocialDarkroomApp: App {
       CommandGroup(replacing: .newItem) {
         Button("Open Folder…") { store.openFolderPanel() }
           .keyboardShortcut("o", modifiers: .command)
+        Button("Open Pictures Folder") { store.openPicturesFolder() }
+          .keyboardShortcut("p", modifiers: [.command, .shift])
         Button("Open AI Recipe…") { store.openRecipePanel() }
           .keyboardShortcut("o", modifiers: [.command, .shift])
+        if !store.recentFolders.isEmpty {
+          Menu("Open Recent") {
+            ForEach(store.recentFolders, id: \.path) { folder in
+              Button(folder.lastPathComponent) {
+                store.loadFolder(folder)
+              }
+            }
+          }
+        }
         Button("Save Recipe JSON…") { store.saveRecipePanel() }
           .keyboardShortcut("s", modifiers: .command)
         Divider()
@@ -269,6 +299,8 @@ struct SocialDarkroomApp: App {
         Button("Export Picks / Batch…") { store.exportBatch() }
           .keyboardShortcut("e", modifiers: [.command, .shift])
           .disabled(store.items.isEmpty || store.isExporting)
+        Button("Reveal Last Export in Finder") { store.revealLastExport() }
+          .disabled(store.lastExportedURL == nil)
       }
 
       CommandGroup(replacing: .undoRedo) {
@@ -279,6 +311,9 @@ struct SocialDarkroomApp: App {
           .keyboardShortcut("z", modifiers: [.command, .shift])
           .disabled(!store.canRedo)
         Divider()
+        Button("Copy Graded Image") { store.copyGradedImageToClipboard() }
+          .keyboardShortcut("c", modifiers: [.command, .shift])
+          .disabled(store.selectedItem == nil || store.isExporting)
         Button("Copy Grade") { store.copyGrade() }
           .keyboardShortcut("c", modifiers: [.command, .option])
           .disabled(store.selectedItem == nil)
@@ -291,19 +326,18 @@ struct SocialDarkroomApp: App {
         Button("Reset Grade") { store.resetCurrentGrade() }
           .keyboardShortcut("r", modifiers: [.command, .shift])
           .disabled(store.selectedItem == nil)
+        Divider()
+        Button("Search Photos…") { store.focusSearchTrigger += 1 }
+          .keyboardShortcut("f", modifiers: .command)
       }
 
       CommandMenu("Cull") {
-        Button("Pick") { store.setFlag(.pick) }
-          .keyboardShortcut("p", modifiers: [])
-        Button("Reject") { store.setFlag(.reject) }
-          .keyboardShortcut("x", modifiers: [])
-        Button("Clear Flag") { store.setFlag(.none, advance: false) }
-          .keyboardShortcut("u", modifiers: [])
+        Button("Pick (P)") { store.setFlag(.pick) }
+        Button("Reject (X)") { store.setFlag(.reject) }
+        Button("Clear Flag (U)") { store.setFlag(.none, advance: false) }
         Divider()
         ForEach(1...4, id: \.self) { n in
-          Button("Toggle Carousel \(n)") { store.toggleCarousel(n) }
-            .keyboardShortcut(KeyEquivalent(Character("\(n)")), modifiers: [])
+          Button("Toggle Carousel \(n) (\(n))") { store.toggleCarousel(n) }
         }
       }
 
@@ -315,28 +349,44 @@ struct SocialDarkroomApp: App {
         Button("Carousel Simulator") { store.workspaceMode = .carousel }
           .keyboardShortcut("3", modifiers: .command)
         Divider()
+        Button("Auto Enhance (A)") { store.autoEnhanceSelected() }
+          .disabled(store.selectedItem == nil)
+        Button("Rotate Left 90°") { store.rotateSelected(clockwise: false) }
+          .keyboardShortcut("[", modifiers: .command)
+          .disabled(store.selectedItem == nil)
+        Button("Rotate Right 90°") { store.rotateSelected(clockwise: true) }
+          .keyboardShortcut("]", modifiers: .command)
+          .disabled(store.selectedItem == nil)
+        Divider()
+        Menu("Templates") {
+          ForEach(store.allTemplates) { tpl in
+            Button(tpl.name) {
+              store.applyTemplate(tpl)
+            }
+          }
+          Divider()
+          Button("Save Current as Template…") {
+            store.showSaveTemplateSheet = true
+          }
+          .disabled(store.selectedItem == nil)
+        }
+        Divider()
         Button("Zoom In") { store.zoomIn() }
           .keyboardShortcut("=", modifiers: .command)
         Button("Zoom Out") { store.zoomOut() }
           .keyboardShortcut("-", modifiers: .command)
         Button("Zoom to Fit") { store.resetZoom() }
           .keyboardShortcut("0", modifiers: .command)
-        Button("Toggle 200% Loupe") { store.toggleLoupeZoom() }
-          .keyboardShortcut("z", modifiers: [])
+        Button("Toggle 200% Loupe (Z)") { store.toggleLoupeZoom() }
         Divider()
-        Button("Before / After Split") { store.showSplitCompare.toggle() }
-          .keyboardShortcut("\\", modifiers: [])
-        Button("Safe Zone Guide") { store.showSafeZone.toggle() }
-          .keyboardShortcut("g", modifiers: [])
-        Button("Reframe Crop") { store.isReframeMode.toggle() }
-          .keyboardShortcut("c", modifiers: [])
+        Button("Before / After Split (\\)") { store.showSplitCompare.toggle() }
+        Button("Safe Zone Guide (G)") { store.showSafeZone.toggle() }
+        Button("Reframe Crop (C)") { store.isReframeMode.toggle() }
         Button("Toggle Inspector") { store.showInspector.toggle() }
           .keyboardShortcut("i", modifiers: .command)
         Divider()
-        Button("Previous Look") { store.cycleLook(-1) }
-          .keyboardShortcut("[", modifiers: [])
-        Button("Next Look") { store.cycleLook(1) }
-          .keyboardShortcut("]", modifiers: [])
+        Button("Previous Look ([)") { store.cycleLook(-1) }
+        Button("Next Look (])") { store.cycleLook(1) }
         Divider()
         Button("Keyboard & Touch Guide…") { store.showShortcutsSheet = true }
           .keyboardShortcut("/", modifiers: .command)
@@ -373,6 +423,36 @@ struct SocialDarkroomApp: App {
       print("SELF-TEST histogram: \(nonZeroBins)/64 non-zero bins, \(midtoneBins)/48 midtone bins")
       assert(midtoneBins >= 10, "Histogram looks flat/degenerate: \(midtoneBins) midtone bins")
 
+      let exif = engine.readEXIF(from: inputURL)
+      print("SELF-TEST EXIF: \(exif.summaryLine)")
+
+      let autoParams = try engine.computeAutoEnhance(url: inputURL, base: LookPreset.editorial.defaultParameters())
+      print("SELF-TEST auto-enhance: EV=\(autoParams.exposureEV) C=\(autoParams.contrast) H=\(autoParams.highlights) S=\(autoParams.shadows) Temp=\(autoParams.temperature)")
+
+      var rotParams = LookPreset.editorial.defaultParameters()
+      rotParams.platform = .fbAlbum
+      rotParams.rotationQuarterTurns = 1
+      let rotData = try engine.exportJPEGData(url: inputURL, params: rotParams)
+      let uprightParams = rotParams
+      var up0 = uprightParams; up0.rotationQuarterTurns = 0
+      let upData = try engine.exportJPEGData(url: inputURL, params: up0)
+      print("SELF-TEST rotate-90: upright=\(upData.width)x\(upData.height) rotated=\(rotData.width)x\(rotData.height)")
+      assert(rotData.width == upData.height && rotData.height == upData.width, "Rotation did not swap dimensions")
+
+      var strParams = up0
+      strParams.straightenDegrees = 5.0
+      let strData = try engine.exportJPEGData(url: inputURL, params: strParams)
+      print("SELF-TEST straighten-5deg: \(strData.width)x\(strData.height) \(strData.data.count / 1000) KB")
+      assert(strData.data.count > 10_000, "Straightened export too small")
+
+      assert(TemplatePreset.builtIn.count >= 8, "Expected >=8 built-in templates")
+      let tplURL = outDir.appendingPathComponent("test_templates.json")
+      let customTpl = TemplatePreset(id: "t1", name: "Test", subtitle: "Sub", symbol: "star", isBuiltIn: false, params: p1)
+      try TemplateLibrary.saveCustom([customTpl], to: tplURL)
+      let loadedTpls = TemplateLibrary.loadCustom(from: tplURL)
+      assert(loadedTpls.count == 1 && loadedTpls[0].name == "Test", "Template roundtrip failed")
+      print("SELF-TEST templates: \(TemplatePreset.builtIn.count) built-in + custom roundtrip OK")
+
       let lutURL = outDir.appendingPathComponent("test_baked_33.cube")
       try engine.bakeCubeLUT(params: p1, title: "TestPortraBaked", to: lutURL, dimension: 33)
       let lutText = try String(contentsOf: lutURL, encoding: .utf8)
@@ -383,10 +463,10 @@ struct SocialDarkroomApp: App {
       assert(rowCount == 33 * 33 * 33, "Unexpected LUT row count: \(rowCount)")
 
       let recipeURL = outDir.appendingPathComponent("test_recipe.json")
-      let item = PhotoItem(url: inputURL, params: p1, flag: .pick, carousel: 1)
+      let item = PhotoItem(url: inputURL, params: strParams, flag: .pick, carousel: 1)
       try RecipeBridge.saveRecipe(items: [item], to: recipeURL)
       let loaded = try RecipeBridge.loadRecipe(from: recipeURL)
-      assert(loaded.count == 1 && loaded[0].params.look == .portra400 && loaded[0].flag == .pick)
+      assert(loaded.count == 1 && loaded[0].params.straightenDegrees == 5.0 && loaded[0].flag == .pick)
       print("SELF-TEST recipe roundtrip: OK")
     } catch {
       fputs("SELF-TEST FAILED: \(error)\n", stderr)

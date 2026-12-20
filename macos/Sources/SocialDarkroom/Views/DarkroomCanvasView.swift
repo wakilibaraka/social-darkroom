@@ -526,10 +526,18 @@ public struct EmptyStateDropView: View {
         .foregroundStyle(.secondary)
 
       HStack(spacing: 12) {
+        Button {
+          store.openPicturesFolder()
+        } label: {
+          Label("Open Pictures", systemImage: "photo.on.rectangle.angled")
+        }
+        .buttonStyle(.borderedProminent)
+        .controlSize(.large)
+
         Button("Open Folder…") {
           store.openFolderPanel()
         }
-        .buttonStyle(.borderedProminent)
+        .buttonStyle(.bordered)
         .controlSize(.large)
 
         Button("Open AI Recipe…") {
@@ -540,7 +548,29 @@ public struct EmptyStateDropView: View {
       }
       .padding(.top, 4)
 
-      Text("Keys: ←/→ step • Space original • Z zoom • C reframe • \\ split • P/X cull • ⌘/ guide")
+      if !store.recentFolders.isEmpty {
+        VStack(spacing: 6) {
+          Text("Recent Folders")
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
+          HStack(spacing: 8) {
+            ForEach(store.recentFolders.prefix(4), id: \.path) { folder in
+              Button {
+                store.loadFolder(folder)
+              } label: {
+                Label(folder.lastPathComponent, systemImage: "folder")
+                  .font(.caption)
+                  .lineLimit(1)
+              }
+              .buttonStyle(.bordered)
+              .controlSize(.small)
+            }
+          }
+        }
+        .padding(.top, 6)
+      }
+
+      Text("Keys: ←/→ step • A auto enhance • Space original • Z zoom • C reframe • \\ split • P/X cull • ⌘/ guide")
         .font(.caption)
         .foregroundStyle(.tertiary)
         .padding(.top, 10)

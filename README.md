@@ -17,7 +17,7 @@ Works natively with **Antigravity**, **Claude Code**, **Codex**, **Cursor**, and
   - Declarative JSON recipe batching + automatic `Before_After_Showcase.jpg` and QA sheets.
 - **Mode 3 — Native macOS App (`Social Darkroom.app`)** (`macos/`)
   - Built on **[`FluidGroup/Brightroom`](https://github.com/FluidGroup/Brightroom)** (★3.6k, MIT, Core Image + Metal) with a native macOS SwiftUI darkroom interface and Liquid Glass materials.
-  - Live **Instagram 3:4 Profile Grid** & **Swipeable Carousel Simulators**, live **RGB/Luminance Histogram**, draggable **Before/After split** & hold-`Space` Original, **Copy/Paste Grade** (`⌘⌥C`/`⌘⌥V`), **Fast Keyboard Culling** (`P`/`X`/`U`, `1`–`4`), native **Drag-Out & Share Sheet**, **33-pt `.cube` LUT Baker** (for Lumix S5 II Real-Time LUT), and 2-way `recipe.json` + `social-darkroom://` URL handoff with AI agents.
+  - Live **Instagram 3:4 Profile Grid** & **Swipeable Carousel Simulators**, **8 built-in + custom Template Presets** (Apply to Current or all Picks), **1-click Auto Enhance**, **90° Rotate & corner-safe Straighten**, live **RGB/Luminance Histogram** + **EXIF strip**, draggable **Before/After split** & hold-`Space` Original, **Copy/Paste Grade** (`⌘⌥C`/`⌘⌥V`), **Copy Graded Photo to Clipboard** (`⌘⇧C`), **Fast Keyboard Culling** (`P`/`X`/`U`, `1`–`4`), smart `~/Pictures` scanning (deduplicates APFS dual-view clones, skips packages/outtakes, search & subfolder filter), native **Share Menu / Drag-Out**, **33-pt `.cube` LUT Baker**, and 2-way `recipe.json` + `social-darkroom://` URL handoff with AI agents.
   - Cross-platform fallback web studio (`scripts/studio_ui.py`) still included for Linux/Windows or quick browser sessions.
 - **Tiered Input Formats**: Native Pillow (`JPG/PNG/WEBP/TIFF`), automatic `darktable-cli` → `rawpy` → macOS `sips` fallback for camera RAW (`.RW2`, `.RAF`, `.DNG`, `.ARW`, `.CR2`, `.CR3`, `.NEF`) and `HEIC`.
 
@@ -56,7 +56,9 @@ open "social-darkroom://open?folder=/path/to/photos&recipe=/path/to/recipe.json"
 | `P` / `X` / `U` & `1`–`4` | Pick / Reject / Clear flag & toggle Carousel 1–4 bucket |
 | `⌘Z` / `⌘⇧Z` | Undo / Redo grade (grouped per slider drag or reframe) |
 | `⌘⌥C` / `⌘⌥V` / `⌘⇧R` | Copy / Paste grade (add `⇧` for all Picks) / Reset grade |
-| `⌘⇧B` / `⌘E` / `⌘⇧E` / `⌘/` | Bake 33-pt `.cube` / Export current / Batch Picks / Guide |
+| `A` / `⌘[` / `⌘]` | Auto Enhance (undoable) / Rotate 90° left or right |
+| `⌘F` / `⌘⇧P` | Search photos / Open `~/Pictures` (smart deduplicated scan) |
+| `⌘⇧B` / `⌘⇧C` / `⌘E` / `⌘⇧E` / `⌘/` | Bake `.cube` / Copy graded image / Export / Batch / Guide |
 | Pinch / Double-click or tap | Smooth zoom (100%–400%) / Toggle 200% loupe or open Grid tile |
 | Two-finger swipe / Drag | Flick prev/next photo or slide, pan zoomed photo, or drag crop in Reframe mode |
 | Right-click / Drag pill | Context menu anywhere / non-blocking drag-out from HUD `Drag` pill |

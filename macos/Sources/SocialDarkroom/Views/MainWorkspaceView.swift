@@ -23,16 +23,26 @@ public struct MainWorkspaceView: View {
           CarouselSimulatorView(store: store)
         }
 
-      if let msg = store.statusToast {
-          Text(msg)
-            .font(.system(size: 12, weight: .medium))
-            .padding(.horizontal, 14)
-            .padding(.vertical, 7)
-            .background(.ultraThinMaterial, in: Capsule())
-            .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.65), lineWidth: 1))
-            .padding(.bottom, 84)
-            .allowsHitTesting(false)
-            .transition(.move(edge: .bottom).combined(with: .opacity))
+        if let msg = store.statusToast {
+          HStack(spacing: 10) {
+            Text(msg)
+              .font(.system(size: 12, weight: .medium))
+            if store.toastShowsReveal && store.lastExportedURL != nil {
+              Button("Reveal") {
+                store.revealLastExport()
+              }
+              .font(.system(size: 11.5, weight: .semibold))
+              .buttonStyle(.borderedProminent)
+              .controlSize(.mini)
+            }
+          }
+          .padding(.horizontal, 14)
+          .padding(.vertical, 7)
+          .background(.ultraThinMaterial, in: Capsule())
+          .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.65), lineWidth: 1))
+          .padding(.bottom, 84)
+          .allowsHitTesting(store.toastShowsReveal)
+          .transition(.move(edge: .bottom).combined(with: .opacity))
         }
 
         if let prog = store.exportProgress {
@@ -84,15 +94,34 @@ public struct MainWorkspaceView: View {
       }
 
       ToolbarItemGroup(placement: .primaryAction) {
-        Button {
-          if let item = store.selectedItem {
-            store.shareItem(item)
+        Menu {
+          Button("Copy Graded Photo to Clipboard (⌘⇧C)") {
+            store.copyGradedImageToClipboard()
+          }
+          Button("Share via AirDrop / Messages / Photos…") {
+            if let item = store.selectedItem {
+              store.shareItem(item)
+            }
+          }
+          Divider()
+          Button("Export Current Photo (⌘E)") {
+            store.exportCurrent()
+          }
+          Button("Export Picks / Batch… (⌘⇧E)") {
+            store.exportBatch()
+          }
+          .disabled(store.items.isEmpty)
+          if store.lastExportedURL != nil {
+            Divider()
+            Button("Reveal Last Export in Finder") {
+              store.revealLastExport()
+            }
           }
         } label: {
           Label("Share", systemImage: "square.and.arrow.up")
         }
         .disabled(store.selectedItem == nil || store.isExporting)
-        .help("Share via AirDrop / Messages / Social")
+        .help("Copy, Share, or Export Photo")
 
         Button { store.exportCurrent() } label: {
           Label("Export", systemImage: "square.and.arrow.down")
@@ -116,6 +145,16 @@ public struct MainWorkspaceView: View {
       ShortcutsGuideView {
         store.showShortcutsSheet = false
       }
+    }
+    .sheet(isPresented: $store.showSaveTemplateSheet) {
+      SaveTemplateSheetView(
+        suggestedName: store.selectedItem.map { "\($0.params.look.label) \($0.params.platform.shortLabel)" } ?? "My Template",
+        onCancel: { store.showSaveTemplateSheet = false },
+        onSave: { name in
+          store.saveCurrentAsTemplate(name: name)
+          store.showSaveTemplateSheet = false
+        }
+      )
     }
     .frame(minWidth: 1120, minHeight: 720)
     .preferredColorScheme(.dark)
@@ -148,15 +187,18 @@ private struct ShortcutsGuideView: View {
           row("← / → (↑ / ↓ Grid)", "Step photo / slide / grid row")
           row("Return", "Open Grid/Carousel item in Darkroom")
           row("Space (hold)", "View original ungraded photo")
+          row("A", "Auto Enhance (undoable)")
           row("P / X / U", "Pick / Reject / Clear flag")
           row("1 – 4", "Toggle Carousel deck assignment")
           row("[ / ]", "Previous / Next film look")
+          row("⌘[ / ⌘]", "Rotate 90° left / right")
           row("\\  /  G  /  C", "Split compare / Safe zone / Reframe")
           row("Z  /  ⌘+ / ⌘- / ⌘0", "200% loupe / Zoom / Fit")
           row("⌘1 / ⌘2 / ⌘3", "Darkroom / IG Grid / Carousel")
+          row("⌘F  /  ⌘⇧P", "Search photos / Open Pictures")
           row("⌘Z / ⌘⇧Z", "Undo / Redo grade")
           row("⌘⌥C / ⌘⌥V / ⌘⇧R", "Copy / Paste / Reset grade")
-          row("⌘E / ⌘⇧E", "Export current / batch picks")
+          row("⌘⇧C / ⌘E / ⌘⇧E", "Copy image / Export / Batch picks")
           row("Esc", "Exit guide, reframe, or zoom")
         }
 
@@ -202,6 +244,47 @@ private struct ShortcutsGuideView: View {
         .font(.system(size: 11.5))
         .foregroundStyle(.secondary)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+  }
+}
+
+private struct SaveTemplateSheetView: View {
+  let suggestedName: String
+  let onCancel: () -> Void
+  let onSave: (String) -> Void
+
+  @State private var name: String = ""
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      Text("Save Custom Template")
+        .font(.headline)
+      Text("Saves the current look, platform framing, border, tone, and finishing sliders for 1-click reuse.")
+        .font(.caption)
+        .foregroundStyle(.secondary)
+
+      TextField("Template name", text: $name)
+        .textFieldStyle(.roundedBorder)
+        .onSubmit {
+          if !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            onSave(name)
+          }
+        }
+
+      HStack {
+        Spacer()
+        Button("Cancel") { onCancel() }
+          .keyboardShortcut(.cancelAction)
+        Button("Save Template") { onSave(name) }
+          .keyboardShortcut(.defaultAction)
+          .buttonStyle(.borderedProminent)
+          .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+      }
+    }
+    .padding(20)
+    .frame(width: 380)
+    .onAppear {
+      name = suggestedName
     }
   }
 }

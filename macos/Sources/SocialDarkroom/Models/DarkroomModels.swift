@@ -144,6 +144,10 @@ public enum LookPreset: String, CaseIterable, Codable, Identifiable, Sendable {
       look: self,
       customLUTPath: nil
     )
+    if let layoutFrom {
+      p.rotationQuarterTurns = layoutFrom.rotationQuarterTurns
+      p.straightenDegrees = layoutFrom.straightenDegrees
+    }
     switch self {
     case .editorial:
       p.lutIntensity = 0.0
@@ -237,6 +241,10 @@ public struct GradeParameters: Codable, Equatable, Sendable {
   public var customLUTPath: String? = nil
   public var lutIntensity: Double = 0.0
 
+  // Framing & Geometry
+  public var rotationQuarterTurns: Int = 0    // 0, 1, 2, 3 clockwise 90° steps
+  public var straightenDegrees: Double = 0.0  // -15.0 ... +15.0
+
   // Tone & Color (Brightroom native ranges)
   public var exposureEV: Double = 0.0         // -2.5 ... +2.5
   public var contrast: Double = 0.0           // -0.4 ... +0.5
@@ -267,6 +275,31 @@ public struct GradeParameters: Codable, Equatable, Sendable {
     self.customLUTPath = customLUTPath
   }
 
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    platform = try c.decodeIfPresent(PlatformPreset.self, forKey: .platform) ?? .igFeed
+    border = try c.decodeIfPresent(BorderMode.self, forKey: .border) ?? .auto
+    cropX = try c.decodeIfPresent(Double.self, forKey: .cropX) ?? 0.5
+    cropY = try c.decodeIfPresent(Double.self, forKey: .cropY) ?? 0.3
+    look = try c.decodeIfPresent(LookPreset.self, forKey: .look) ?? .editorial
+    customLUTPath = try c.decodeIfPresent(String.self, forKey: .customLUTPath)
+    lutIntensity = try c.decodeIfPresent(Double.self, forKey: .lutIntensity) ?? 0.0
+    rotationQuarterTurns = (try c.decodeIfPresent(Int.self, forKey: .rotationQuarterTurns) ?? 0) % 4
+    straightenDegrees = try c.decodeIfPresent(Double.self, forKey: .straightenDegrees) ?? 0.0
+    exposureEV = try c.decodeIfPresent(Double.self, forKey: .exposureEV) ?? 0.0
+    contrast = try c.decodeIfPresent(Double.self, forKey: .contrast) ?? 0.0
+    highlights = try c.decodeIfPresent(Double.self, forKey: .highlights) ?? 0.0
+    shadows = try c.decodeIfPresent(Double.self, forKey: .shadows) ?? 0.0
+    temperature = try c.decodeIfPresent(Double.self, forKey: .temperature) ?? 0.0
+    tint = try c.decodeIfPresent(Double.self, forKey: .tint) ?? 0.0
+    saturation = try c.decodeIfPresent(Double.self, forKey: .saturation) ?? 0.0
+    vibrance = try c.decodeIfPresent(Double.self, forKey: .vibrance) ?? 0.0
+    clarity = try c.decodeIfPresent(Double.self, forKey: .clarity) ?? 0.0
+    fade = try c.decodeIfPresent(Double.self, forKey: .fade) ?? 0.0
+    grain = try c.decodeIfPresent(Double.self, forKey: .grain) ?? 0.0
+    vignette = try c.decodeIfPresent(Double.self, forKey: .vignette) ?? 0.0
+  }
+
   /// Copies only the color/tone/LUT grade, keeping the target photo's platform/crop intact.
   public func applyingGrade(from source: GradeParameters) -> GradeParameters {
     var copy = self
@@ -289,10 +322,41 @@ public struct GradeParameters: Codable, Equatable, Sendable {
   }
 }
 
+public struct PhotoEXIF: Sendable, Equatable {
+  public var camera: String?
+  public var focalLength: String?
+  public var aperture: String?
+  public var shutter: String?
+  public var iso: String?
+  public var dimensions: String?
+
+  public var summaryLine: String {
+    let parts = [camera, focalLength, aperture, shutter, iso, dimensions].compactMap { $0 }.filter { !$0.isEmpty }
+    return parts.joined(separator: " • ")
+  }
+
+  public init(
+    camera: String? = nil,
+    focalLength: String? = nil,
+    aperture: String? = nil,
+    shutter: String? = nil,
+    iso: String? = nil,
+    dimensions: String? = nil
+  ) {
+    self.camera = camera
+    self.focalLength = focalLength
+    self.aperture = aperture
+    self.shutter = shutter
+    self.iso = iso
+    self.dimensions = dimensions
+  }
+}
+
 public struct PhotoItem: Identifiable, Equatable, Sendable {
   public let id: String
   public let url: URL
   public let filename: String
+  public var subfolder: String = ""
   public var params: GradeParameters
   public var flag: CullFlag = .none
   public var carousel: Int? = nil   // 1..4
@@ -302,6 +366,7 @@ public struct PhotoItem: Identifiable, Equatable, Sendable {
 
   public init(
     url: URL,
+    subfolder: String = "",
     params: GradeParameters = LookPreset.portra400.defaultParameters(),
     flag: CullFlag = .none,
     carousel: Int? = nil,
@@ -311,6 +376,7 @@ public struct PhotoItem: Identifiable, Equatable, Sendable {
     self.id = url.path
     self.url = url
     self.filename = url.lastPathComponent
+    self.subfolder = subfolder
     self.params = params
     self.flag = flag
     self.carousel = carousel

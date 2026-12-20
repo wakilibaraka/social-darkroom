@@ -16,6 +16,9 @@ public final class DarkroomStore {
 
   public var workspaceMode: WorkspaceMode = .darkroom
   public var sidebarFilter: SidebarFilter = .all
+  public var searchQuery: String = ""
+  public var selectedSubfolder: String = "All"
+  public var availableSubfolders: [String] = []
   public var activeCarouselDeck: Int = 1
   public var activeCarouselSlideIndex: Int = 0
 
@@ -30,18 +33,26 @@ public final class DarkroomStore {
   public var panOffset: CGSize = .zero
   public var isReframeMode: Bool = false
   public var showShortcutsSheet: Bool = false
+  public var showSaveTemplateSheet: Bool = false
+  public var focusSearchTrigger: Int = 0
 
   public var previewAfter: CGImage? = nil
   public var previewBefore: CGImage? = nil
   public var previewOutputSize: CGSize = .zero
+  public var selectedEXIF: PhotoEXIF? = nil
   public var histogram: HistogramData = .empty
   public var isRendering: Bool = false
+  public var isLoadingFolder: Bool = false
 
   public var thumbnails: [String: CGImage] = [:]
   public var gridPreviews: [String: CGImage] = [:]
   public var copiedGrade: GradeParameters? = nil
+  public var customTemplates: [TemplatePreset] = []
+  public var recentFolders: [URL] = []
+  public var lastExportedURL: URL? = nil
 
   public var statusToast: String? = nil
+  public var toastShowsReveal: Bool = false
   public var exportProgress: Double? = nil
   public var isExporting: Bool = false
 
@@ -52,8 +63,23 @@ public final class DarkroomStore {
   private var toastTask: Task<Void, Never>? = nil
   private var dragCache: [String: URL] = [:]
   private var prewarmTask: Task<Void, Never>? = nil
+  private var thumbnailTask: Task<Void, Never>? = nil
+  private var folderScanTask: Task<Void, Never>? = nil
+  private var exifTask: Task<Void, Never>? = nil
 
-  public init() {}
+  private static let recentsKey = "SocialDarkroom.recentFolders"
+
+  public init() {
+    customTemplates = TemplateLibrary.loadCustom()
+    let stored = UserDefaults.standard.stringArray(forKey: Self.recentsKey) ?? []
+    recentFolders = stored.map { URL(fileURLWithPath: $0) }.filter {
+      FileManager.default.fileExists(atPath: $0.path)
+    }
+  }
+
+  public var allTemplates: [TemplatePreset] {
+    TemplatePreset.builtIn + customTemplates
+  }
 
   public var canUndo: Bool {
     guard let id = selectedID else { return false }
@@ -76,12 +102,27 @@ public final class DarkroomStore {
   }
 
   public var filteredItems: [PhotoItem] {
+    var result: [PhotoItem]
     switch sidebarFilter {
-    case .all: return items
-    case .picks: return items.filter { $0.flag == .pick }
-    case .rejected: return items.filter { $0.flag == .reject }
-    case .carousel(let n): return items.filter { $0.carousel == n }
+    case .all: result = items
+    case .picks: result = items.filter { $0.flag == .pick }
+    case .rejected: result = items.filter { $0.flag == .reject }
+    case .carousel(let n): result = items.filter { $0.carousel == n }
     }
+    if selectedSubfolder != "All" {
+      result = result.filter { $0.subfolder == selectedSubfolder }
+    }
+    let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    if !q.isEmpty {
+      result = result.filter {
+        $0.filename.lowercased().contains(q) || $0.subfolder.lowercased().contains(q)
+      }
+    }
+    return result
+  }
+
+  public func subfolderCount(_ folder: String) -> Int {
+    folder == "All" ? items.count : items.filter { $0.subfolder == folder }.count
   }
 
   public var picksCount: Int { items.filter { $0.flag == .pick }.count }
@@ -90,7 +131,24 @@ public final class DarkroomStore {
     return tagged.isEmpty ? items.filter { $0.flag == .pick } : tagged
   }
 
-  // MARK: - Loading Folders & AI Recipes
+  // MARK: - Loading Folders, ~/Pictures & AI Recipes
+
+  public func openPicturesFolder() {
+    if let pics = FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask).first {
+      loadFolder(pics)
+    } else {
+      openFolderPanel()
+    }
+  }
+
+  private func recordRecentFolder(_ url: URL) {
+    let standardized = url.standardizedFileURL
+    var updated = recentFolders.filter { $0.standardizedFileURL.path != standardized.path }
+    updated.insert(standardized, at: 0)
+    if updated.count > 8 { updated = Array(updated.prefix(8)) }
+    recentFolders = updated
+    UserDefaults.standard.set(updated.map(\.path), forKey: Self.recentsKey)
+  }
 
   public func openFolderPanel() {
     let panel = NSOpenPanel()
@@ -130,35 +188,113 @@ public final class DarkroomStore {
   }
 
   public func loadFolder(_ url: URL) {
-    let fm = FileManager.default
-    var loaded: [PhotoItem] = []
-    if let enumerator = fm.enumerator(
-      at: url,
-      includingPropertiesForKeys: [.isRegularFileKey],
-      options: [.skipsHiddenFiles, .skipsPackageDescendants]
-    ) {
-      for case let fileURL as URL in enumerator {
-        if DarkroomEngine.supportedExtensions.contains(fileURL.pathExtension.lowercased()) {
-          loaded.append(PhotoItem(url: fileURL, params: LookPreset.editorial.defaultParameters()))
-        }
+    folderScanTask?.cancel()
+    thumbnailTask?.cancel()
+    isLoadingFolder = true
+    let rootURL = url.standardizedFileURL
+
+    folderScanTask = Task {
+      let loaded = await Task.detached(priority: .userInitiated) { () -> [PhotoItem] in
+        Self.scanFolder(rootURL)
+      }.value
+      if Task.isCancelled { return }
+      self.isLoadingFolder = false
+
+      guard !loaded.isEmpty else {
+        self.showToast("No supported photos found in \(rootURL.lastPathComponent)")
+        return
       }
+
+      self.items = loaded
+      self.sourceLabel = rootURL.lastPathComponent
+      self.exportDirectory = rootURL.appendingPathComponent("Social_Exports")
+      self.activeRecipeURL = self.exportDirectory?.appendingPathComponent("recipe.json")
+      self.thumbnails.removeAll()
+      self.gridPreviews.removeAll()
+      self.dragCache.removeAll()
+      self.sidebarFilter = .all
+      self.selectedSubfolder = "All"
+      self.searchQuery = ""
+      self.availableSubfolders = Array(Set(loaded.map(\.subfolder))).sorted {
+        $0.localizedStandardCompare($1) == .orderedAscending
+      }
+      self.recordRecentFolder(rootURL)
+      self.selectedID = nil
+      self.select(loaded[0].id)
+      self.preloadThumbnails()
+      let folderHint = self.availableSubfolders.count > 1 ? " across \(self.availableSubfolders.count) folders" : ""
+      self.showToast("Loaded \(loaded.count) photo\(loaded.count == 1 ? "" : "s")\(folderHint)")
     }
-    loaded.sort { $0.filename.localizedStandardCompare($1.filename) == .orderedAscending }
-    guard !loaded.isEmpty else {
-      showToast("No supported photos found in \(url.lastPathComponent)")
-      return
+  }
+
+  nonisolated private static func scanFolder(_ rootURL: URL) -> [PhotoItem] {
+    let fm = FileManager.default
+    let rootName = rootURL.lastPathComponent
+    let rootLower = rootName.lowercased()
+    let skipDirNames: Set<String> = [
+      "social_exports", "_outtakes", "_pipeline", "instagram_ready", "contents",
+    ]
+    let skipFilenames: Set<String> = [
+      "people_and_groups_key.jpg", "before_after_showcase.jpg",
+    ]
+    var results: [PhotoItem] = []
+
+    guard let enumerator = fm.enumerator(
+      at: rootURL,
+      includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey],
+      options: [.skipsHiddenFiles, .skipsPackageDescendants]
+    ) else {
+      return []
     }
-    items = loaded
-    sourceLabel = url.lastPathComponent
-    exportDirectory = url.appendingPathComponent("Social_Exports")
-    activeRecipeURL = exportDirectory?.appendingPathComponent("recipe.json")
-    thumbnails.removeAll()
-    gridPreviews.removeAll()
-    dragCache.removeAll()
-    sidebarFilter = .all
-    select(loaded[0].id)
-    preloadThumbnails()
-    showToast("Loaded \(loaded.count) photo\(loaded.count == 1 ? "" : "s")")
+
+    for case let entryURL as URL in enumerator {
+      let vals = try? entryURL.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey])
+      let name = entryURL.lastPathComponent
+      let nameLower = name.lowercased()
+
+      if vals?.isDirectory == true {
+        // Skip Photo Library bundles and generated/outtake dirs unless user opened them directly.
+        if nameLower.hasSuffix(".photoslibrary") || nameLower.hasSuffix(".photolibrary") {
+          enumerator.skipDescendants()
+          continue
+        }
+        if skipDirNames.contains(nameLower) && nameLower != rootLower {
+          enumerator.skipDescendants()
+          continue
+        }
+        // Avoid duplicating APFS dual-view clones when sibling By_Time exists.
+        if nameLower == "by_person_and_group" && rootLower != "by_person_and_group" {
+          let siblingByTime = entryURL.deletingLastPathComponent().appendingPathComponent("By_Time")
+          if fm.fileExists(atPath: siblingByTime.path) {
+            enumerator.skipDescendants()
+            continue
+          }
+        }
+        continue
+      }
+
+      guard vals?.isRegularFile == true else { continue }
+      if skipFilenames.contains(nameLower) { continue }
+      guard DarkroomEngine.supportedExtensions.contains(entryURL.pathExtension.lowercased()) else { continue }
+
+      let parent = entryURL.deletingLastPathComponent()
+      let subfolderName = (parent.standardizedFileURL.path == rootURL.path) ? rootName : parent.lastPathComponent
+      results.append(
+        PhotoItem(
+          url: entryURL,
+          subfolder: subfolderName,
+          params: LookPreset.editorial.defaultParameters()
+        )
+      )
+    }
+
+    results.sort {
+      if $0.subfolder != $1.subfolder {
+        return $0.subfolder.localizedStandardCompare($1.subfolder) == .orderedAscending
+      }
+      return $0.filename.localizedStandardCompare($1.filename) == .orderedAscending
+    }
+    return results
   }
 
   public func loadRecipe(_ url: URL) {
@@ -168,6 +304,7 @@ public final class DarkroomStore {
         showToast("Recipe contained no accessible photos")
         return
       }
+      thumbnailTask?.cancel()
       items = loaded
       sourceLabel = url.lastPathComponent
       activeRecipeURL = url
@@ -176,6 +313,12 @@ public final class DarkroomStore {
       gridPreviews.removeAll()
       dragCache.removeAll()
       sidebarFilter = .all
+      selectedSubfolder = "All"
+      searchQuery = ""
+      availableSubfolders = Array(Set(loaded.map(\.subfolder).filter { !$0.isEmpty })).sorted {
+        $0.localizedStandardCompare($1) == .orderedAscending
+      }
+      selectedID = nil
       select(loaded[0].id)
       preloadThumbnails()
       showToast("Opened AI recipe (\(loaded.count) photos)")
@@ -194,15 +337,32 @@ public final class DarkroomStore {
   }
 
   private func preloadThumbnails() {
+    thumbnailTask?.cancel()
     let snapshot = items
     let eng = engine
-    Task.detached(priority: .utility) {
-      for item in snapshot {
-        if let cg = eng.makeThumbnail(from: item.url, maxDimension: 260) {
-          await MainActor.run {
-            self.thumbnails[item.id] = cg
+    thumbnailTask = Task.detached(priority: .utility) {
+      // Load the first 24 items quickly in bounded parallel chunks, then the remainder.
+      let maxConcurrent = 4
+      var idx = 0
+      while idx < snapshot.count && !Task.isCancelled {
+        let end = min(snapshot.count, idx + maxConcurrent)
+        let batch = snapshot[idx..<end]
+        await withTaskGroup(of: (String, CGImage?).self) { group in
+          for item in batch {
+            group.addTask {
+              if Task.isCancelled { return (item.id, nil) }
+              return (item.id, eng.makeThumbnail(from: item.url, maxDimension: 260))
+            }
+          }
+          for await (id, cg) in group {
+            if let cg, !Task.isCancelled {
+              await MainActor.run {
+                self.thumbnails[id] = cg
+              }
+            }
           }
         }
+        idx = end
       }
     }
   }
@@ -229,6 +389,115 @@ public final class DarkroomStore {
     pendingUndoSnapshot = nil
     isScrubbing = false
     scheduleRender(immediate: true)
+    loadEXIFForSelected()
+  }
+
+  private func loadEXIFForSelected() {
+    exifTask?.cancel()
+    guard let item = selectedItem else {
+      selectedEXIF = nil
+      return
+    }
+    let eng = engine
+    let targetID = item.id
+    let url = item.url
+    exifTask = Task {
+      let exif = await Task.detached(priority: .utility) {
+        eng.readEXIF(from: url)
+      }.value
+      if !Task.isCancelled && self.selectedID == targetID {
+        self.selectedEXIF = exif
+      }
+    }
+  }
+
+  // MARK: - Templates, Auto Enhance & Geometry
+
+  public func applyTemplate(_ template: TemplatePreset) {
+    guard selectedItem != nil else { return }
+    updateSelectedParams(recordUndo: true) { current in
+      let rot = current.rotationQuarterTurns
+      let straight = current.straightenDegrees
+      current = template.params
+      current.rotationQuarterTurns = rot
+      current.straightenDegrees = straight
+    }
+    showToast("Applied template: \(template.name)")
+  }
+
+  public func applyTemplateToPicks(_ template: TemplatePreset) {
+    var count = 0
+    for i in items.indices where items[i].flag == .pick {
+      let id = items[i].id
+      let before = items[i].params
+      var next = template.params
+      next.rotationQuarterTurns = before.rotationQuarterTurns
+      next.straightenDegrees = before.straightenDegrees
+      items[i].params = next
+      if items[i].params != before {
+        undoStack[id, default: []].append(before)
+        if undoStack[id]!.count > 40 { undoStack[id]!.removeFirst() }
+        redoStack[id] = []
+      }
+      dragCache.removeValue(forKey: id)
+      gridPreviews.removeValue(forKey: id)
+      count += 1
+    }
+    scheduleRender(immediate: true)
+    showToast("Applied \(template.name) to \(count) pick\(count == 1 ? "" : "s")")
+  }
+
+  public func saveCurrentAsTemplate(name: String) {
+    let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty, let item = selectedItem else { return }
+    var p = item.params
+    p.rotationQuarterTurns = 0
+    p.straightenDegrees = 0
+    let preset = TemplatePreset(
+      id: "custom-\(UUID().uuidString.prefix(8))",
+      name: trimmed,
+      subtitle: "\(p.look.label) • \(p.platform.shortLabel)",
+      symbol: "star.fill",
+      isBuiltIn: false,
+      params: p
+    )
+    customTemplates.append(preset)
+    try? TemplateLibrary.saveCustom(customTemplates)
+    showToast("Saved template: \(trimmed)")
+  }
+
+  public func deleteCustomTemplate(id: String) {
+    customTemplates.removeAll { $0.id == id }
+    try? TemplateLibrary.saveCustom(customTemplates)
+    showToast("Deleted custom template")
+  }
+
+  public func autoEnhanceSelected() {
+    guard let item = selectedItem else { return }
+    let eng = engine
+    let targetID = item.id
+    let url = item.url
+    let base = item.params
+    Task {
+      do {
+        let enhanced = try await Task.detached(priority: .userInitiated) {
+          try eng.computeAutoEnhance(url: url, base: base)
+        }.value
+        guard self.selectedID == targetID else { return }
+        self.updateSelectedParams(recordUndo: true) { $0 = enhanced }
+        self.showToast("Auto Enhanced (⌘Z to undo)")
+      } catch {
+        self.showToast("Auto Enhance failed: \(error.localizedDescription)")
+      }
+    }
+  }
+
+  public func rotateSelected(clockwise: Bool) {
+    guard selectedItem != nil else { return }
+    updateSelectedParams(recordUndo: true) { p in
+      p.rotationQuarterTurns = (p.rotationQuarterTurns + (clockwise ? 1 : 3)) % 4
+    }
+    showToast(clockwise ? "Rotated 90° right" : "Rotated 90° left")
   }
 
   public func stepSelection(_ delta: Int) {
@@ -553,13 +822,51 @@ public final class DarkroomStore {
         }.value
         self.items[idx].isExported = true
         self.dragCache[item.id] = destURL
+        self.lastExportedURL = destURL
         try? self.saveRecipeSilently()
-        self.showToast("Exported \(outName) (\(info.width)×\(info.height), \(info.bytes / 1000) KB)")
+        self.showToast("Exported \(outName) (\(info.width)×\(info.height), \(info.bytes / 1000) KB)", showReveal: true)
       } catch {
         self.showToast("Export failed: \(error.localizedDescription)")
       }
       self.isExporting = false
     }
+  }
+
+  public func copyGradedImageToClipboard() {
+    guard let item = selectedItem else { return }
+    let eng = engine
+    let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("SocialDarkroomShare")
+    let outName = "\(item.url.deletingPathExtension().lastPathComponent)_\(item.params.platform.rawValue).jpg"
+    let dest = tmpDir.appendingPathComponent(outName)
+    isExporting = true
+    Task {
+      do {
+        let result = try await Task.detached(priority: .userInitiated) {
+          try eng.exportJPEGData(url: item.url, params: item.params)
+        }.value
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        try result.data.write(to: dest, options: .atomic)
+        self.dragCache[item.id] = dest
+        self.lastExportedURL = dest
+        if let nsImage = NSImage(data: result.data) {
+          let pb = NSPasteboard.general
+          pb.clearContents()
+          pb.writeObjects([nsImage, dest as NSURL])
+        }
+        self.showToast("Copied graded image (\(result.width)×\(result.height), \(result.data.count / 1000) KB)")
+      } catch {
+        self.showToast("Copy failed: \(error.localizedDescription)")
+      }
+      self.isExporting = false
+    }
+  }
+
+  public func revealLastExport() {
+    guard let url = lastExportedURL, FileManager.default.fileExists(atPath: url.path) else {
+      showToast("No recent export found")
+      return
+    }
+    NSWorkspace.shared.activateFileViewerSelecting([url])
   }
 
   public func exportCurrent() {
@@ -728,12 +1035,16 @@ public final class DarkroomStore {
     }
   }
 
-  public func showToast(_ msg: String) {
+  public func showToast(_ msg: String, showReveal: Bool = false) {
     statusToast = msg
+    toastShowsReveal = showReveal
     toastTask?.cancel()
     toastTask = Task {
-      try? await Task.sleep(for: .seconds(3.0))
-      if !Task.isCancelled { self.statusToast = nil }
+      try? await Task.sleep(for: .seconds(showReveal ? 5.0 : 3.0))
+      if !Task.isCancelled {
+        self.statusToast = nil
+        self.toastShowsReveal = false
+      }
     }
   }
 }
